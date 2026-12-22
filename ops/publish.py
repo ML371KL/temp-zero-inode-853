@@ -11,7 +11,7 @@ FROZEN = {'forms': 'Новые заявки SEC пока не поступают
 
 
 def git(*a, cwd=None, check=True):
-    r = subprocess.run(['git', '-c', 'gc.autoDetach=false', *a], cwd=cwd, capture_output=True, text=True)
+    r = subprocess.run(['git', '-c', 'gc.autoDetach=false', '-c', 'user.name=strategy853', '-c', 'user.email=strategy853@tzi-853.invalid', *a], cwd=cwd, capture_output=True, text=True)
     if check and r.returncode:
         raise RuntimeError(f"git {a[0]}: {(r.stderr or r.stdout).strip()[-300:]}")
     return r.stdout.strip()
