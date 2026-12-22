@@ -23,6 +23,19 @@ def records(d=None):
     d = d or book(); return [(p, json.loads(p.read_bytes())) for p in sorted(d.r.glob('*/*.json')) if not p.name.endswith('.result.json')]
 
 
+def stamped(d, R):
+    """{запись: (время первой отметки, слово)}; отметки не меняются, поэтому прочитанное помним — openssl на тысячи файлов каждый день не зовём"""
+    p = STATE / 'stamps.json'; Z = load(p, {}); o = {}
+    for f, c in R:
+        k = f'{f.parent.name}/{f.stem}'
+        if k not in Z:
+            T = [d.time(x) for x in f.parent.glob(f.stem + '.*.tsr')]
+            if T:
+                Z[k] = min(T).isoformat()
+        t = dt.datetime.fromisoformat(Z[k]) if k in Z else None; o[f] = (t, 'unstamped' if t is None else 'ok' if t <= dt.datetime.fromisoformat(c['cutoff']) else 'late')
+    dump(p, Z); return o
+
+
 def cutoff(moment, entry):
     e = dt.date.fromisoformat(str(entry)); t = close_time(e) - dt.timedelta(minutes=10) if moment == 'closing' else dt.datetime.combine(e, dt.time(9, 28), NY); return t.isoformat()
 
@@ -139,9 +152,9 @@ def publish():
 def page(n=16):
     """строки дневника для страницы: последние записи без списков бумаг"""
     import publish as pb
-    d = book(); R = [(p, o) for p, o in records(d) if o['items']]; st = {p: d.status(p) for p, _ in R}; Z = load(STATE / 'missed.json', {}); rows = []
+    d = book(); R = [(p, o) for p, o in records(d) if o['items']]; st = stamped(d, R); Z = load(STATE / 'missed.json', {}); rows = []
     order = [r[0] for r in ru.R]
     for p, o in sorted(R, key=lambda z: (z[1]['entry'], -order.index(z[1]['rule'])), reverse=True)[:n]:
-        t = [d.time(f) for f in p.parent.glob(p.stem + '.*.tsr')]; r = load(p.with_name(p.stem + '.result.json')); w = {'ok': 'до срока', 'late': 'с опозданием', 'unstamped': 'без отметки'}[st[p]]
-        rows.append(dict(name=NAME[o['rule']], entry=o['entry'], exit=o['exit'], stamp=(f'{min(t).astimezone(MSK):%d.%m %H:%M} МСК, ' if t else '') + w, x=None if not r or r['x'] is None else round(r['x'] * 100, 2), note='сделок не вышло' if r and r['x'] is None else None))
-    return dict(rows=rows, count=dict(all=len(R), ok=sum(v == 'ok' for v in st.values()), late=sum(v != 'ok' for v in st.values()), missed=len(Z)), url=f'{pb.REPO_WEB}/tree/ledger')
+        t, v = st[p]; r = load(p.with_name(p.stem + '.result.json')); w = {'ok': 'до срока', 'late': 'с опозданием', 'unstamped': 'без отметки'}[v]
+        rows.append(dict(name=NAME[o['rule']], entry=o['entry'], exit=o['exit'], stamp=(f'{t.astimezone(MSK):%d.%m %H:%M} МСК, ' if t else '') + w, x=None if not r or r['x'] is None else round(r['x'] * 100, 2), note='сделок не вышло' if r and r['x'] is None else None))
+    return dict(rows=rows, count=dict(all=len(R), ok=sum(v == 'ok' for _, v in st.values()), late=sum(v != 'ok' for _, v in st.values()), missed=len(Z)), url=f'{pb.REPO_WEB}/tree/ledger')

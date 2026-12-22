@@ -153,7 +153,7 @@ def check():
 
 def weekly():
     import assets
-    y, _ = feed.client(); soft('новые бумаги', assets.new, y); journal.check(); journal.restamp(); journal.publish(); show()
+    y, _ = feed.client(); soft('новые бумаги', assets.new, y); soft('даты новостей', inputs.news); journal.check(); journal.restamp(); journal.publish(); show()
 
 
 def monthly():

@@ -95,6 +95,24 @@ def vx(day):
     k = append('vx.csv', sorted(new, key=lambda r: (r['date'], r['contract'])), ('contract', 'date')); last = rows('vx.csv')[-1]['date']; seen('vx', last); log(f'фьючерсы VIX: +{k}, до {last}')
 
 
+# ---------- даты новостей
+def news():
+    """дописать даты позже последней известной: списки из ops/news-dates.json и график ВВП от bea.gov. Меньше двух месяцев вперёд — тревога: пора внести новый год"""
+    p = EXT / 'news.json'; Z = load(p); N = {k: v for k, v in load(CODE / 'ops/news-dates.json').items() if k in Z}
+    try:
+        N['GDP'] = sorted(set(N['GDP']) | {x[:10] for x in json.loads(get('https://apps.bea.gov/API/signup/release_dates.json'))['Gross Domestic Product']['release_dates']})
+    except (OSError, ValueError, KeyError) as e:
+        log('bea.gov:', repr(e)[:120])
+    k = 0
+    for n, v in N.items():
+        a = [d for d in v if d > Z[n][-1]]; Z[n] += a; k += len(a)
+    if k:
+        dump(p, Z)
+    log(f'даты новостей: +{k}, известны до', {n: v[-1] for n, v in Z.items()}); short = [n for n, v in Z.items() if v[-1] < str(now().date() + dt.timedelta(60))]
+    if short:
+        raise Alarm(f'кончаются даты новостей {short}: внести новый год в ops/news-dates.json')
+
+
 # ---------- вечер крипто-фондов
 def eve(y, day):
     """часовые бары IBIT, FBTC, ETHA с вечерними торгами: последние пять дней"""
