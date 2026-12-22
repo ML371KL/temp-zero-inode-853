@@ -58,6 +58,7 @@ def add_obs(out,k,D,z,al):
 def main(root,out,start='2014-01-01',only=None,asof=None,daily=False,hold=(),report=None):
     """полный пересчёт или ежедневный прогон (daily): в памяти WIN последних дней, прошлое — из дневника наблюдений.
     hold — правила, у которых сегодня нет входа: показываем прежние наблюдения, новых не пишем (догонят, когда вход придёт). report — словарь, куда сложить счётчики дневника"""
+    ru.hots.__defaults__[0].clear()             # память «горячих» привязана к адресу хранилища: у второго расчёта в том же процессе адрес мог совпасть
     t0=time.time(); out=Path(out); (out/'sig').mkdir(parents=True,exist_ok=True); (out/'obs').mkdir(exist_ok=True); K=json.loads((H/'rules.json').read_text()); end=asof or '2100-01-01'; FL={'prf':('C','V','P')}
     if daily: al=Store(root,'2014-01-01',end,groups=()).days; S=Store(root,str(al[max(0,len(al)-WIN)]),end,fields=FL)
     else: S=Store(root,start,end,fields=FL); al=S.days

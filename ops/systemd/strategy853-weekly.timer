@@ -2,7 +2,7 @@
 Description=Сила стратегий 853 · новые бумаги, проверка дневника
 
 [Timer]
-OnCalendar=Sat *-*-* 10:00:00 America/New_York
+OnCalendar=Sat,Sun *-*-* 10:00:00 America/New_York
 AccuracySec=1min
 Unit=strategy853@weekly.service
 

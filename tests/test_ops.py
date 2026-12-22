@@ -1,0 +1,139 @@
+"""Проверки сборщика, ежедневного прогона, дневника, писем и данных страницы — на выдуманном рынке, без сети."""
+import datetime as dt, json, os, shutil, sys, tempfile, unittest, warnings
+from pathlib import Path
+H = Path(__file__).resolve().parents[1]; TMP = Path(tempfile.mkdtemp(prefix='s853-')); os.environ['S853_STATE'] = str(TMP); os.environ['S853_NOW'] = '2026-12-21T18:40'
+sys.path[:0] = [str(H / 'ops'), str(H / 'tests')]
+import numpy as np
+import fake_store
+from common import *
+import build, collect as co, day_by_day, ingest, inputs, journal, lists, notify, publish, rules as ru
+from ctx import Ctx
+from diary import Diary
+from ext import Ext
+from store import Store
+warnings.simplefilter('ignore'); np.seterr(all='ignore')
+DAY = dt.date(2026, 12, 18); LAST = dt.date(2026, 12, 21)
+
+
+def setUpModule():
+    fake_store.make(STORE); build.main(STORE, OUT)
+
+
+def tearDownModule():
+    shutil.rmtree(TMP, ignore_errors=True)
+
+
+def quotes(day, pre=False):
+    """котировки, какими их дал бы Yahoo в день day: до открытия или после закрытия"""
+    S = Store(STORE, str(cal.shift(day, -1)), str(day)); at = lambda d, h, m: int(dt.datetime.combine(d, dt.time(h, m), NY).timestamp()); f = lambda x: float(x) if np.isfinite(x) else None; R = []
+    for g in S.g:
+        for j, t in enumerate(S.g[g].t):
+            o, h, l, c, v, p = [f(S.g[g].X[k][-1, j]) for k in 'OHLCVP']; s = t.replace('.', '-')
+            R.append(dict(symbol=s, quoteType='EQUITY', marketState='PRE', regularMarketTime=at(cal.shift(day, -1), 16, 0), regularMarketPrice=p, preMarketPrice=o, preMarketTime=at(day, 9, 20)) if pre else dict(symbol=s, quoteType='EQUITY', regularMarketTime=at(day, 16, 0), regularMarketOpen=o, regularMarketDayHigh=h, regularMarketDayLow=l, regularMarketPrice=c, regularMarketVolume=v, regularMarketPreviousClose=p))
+            if g == 'fnd' and S.g['fnd'].A['kind'][j] == 'cef':
+                R.append(dict(symbol='X' + t + 'X', quoteType='MUTUALFUND', regularMarketTime=at(day, 8, 8), regularMarketPrice=f(S.g['fnd'].N[0, j])))
+    return R
+
+
+class Lists(unittest.TestCase):
+    """список до события = сделки книги, которые потом посчитает расчёт"""
+    @classmethod
+    def setUpClass(k):
+        F = Store(STORE, fields={'prf': ('C', 'V', 'P')}); k.c = Ctx(F); k.X = Ext(STORE); k.T = F.idx(str(DAY)); z = ru.FN['peers'](k.c, k.X)['ev']; k.M = int(z['t'][z['q'] > 0].max())      # день, когда у соседей есть сделки
+
+    def book(self, k, on, t):
+        z = ru.FN[k](self.c, self.X)['ev']; j = np.flatnonzero((z[on] == t) & (z['q'] > 0)); return {(self.c.k.t[z['a'][i]], int(z['sd'][i])) for i in j}
+
+    def test_morning(self):
+        T = self.M; d = self.c.D[T].astype(object); L = lists.morning(d, quotes(d, pre=True)); self.assertTrue(L['peers'])
+        for k in ('peers', 'ssr', 'gaps', 'report', 'ins'):
+            self.assertEqual({(x[0], x[1]) for x in L[k]}, self.book(k, 't', T), k)
+        self.assertLessEqual({x[0] for x in self.book('traps', 't', T)}, {x[0] for x in L['traps']})
+
+    def test_closing(self):
+        L, ex = lists.closing(DAY, quotes(DAY)); self.assertGreaterEqual(len(L['cef']), 20)
+        for k in ('adr', 'hot_n'):
+            self.assertEqual({(x[0], x[1]) for x in L[k]}, self.book(k, 't0', self.T), k)
+        self.assertEqual(ex['adr'], '2026-12-21'); self.assertFalse(L['turn'])
+
+    def test_evening(self):
+        L, _ = lists.evening(DAY); self.assertEqual({(x[0], x[1]) for x in L['hot_s']}, self.book('hot_s', 't0', self.T + 1)); self.assertEqual(len(L['flow']), 40)      # третья пятница декабря
+
+
+class Day(unittest.TestCase):
+    def test_file_equals_store_and_never_rewritten(self):
+        """файл дня из снимка даёт те же числа, что история; второй раз не пишется; стоимость активов ложится во вчерашний день"""
+        T = TMP / 'daytest'; shutil.copytree(STORE, T, ignore=shutil.ignore_patterns('ext')); z = dict(np.load(T / 'hist/2026.npz')); keep = z['days'] < np.datetime64(DAY).astype(int); full = {k: v[~keep] for k, v in z.items()}; np.savez(T / 'hist/2026.npz', **{k: v[keep] for k, v in z.items()}); old = ingest.STORE; ingest.STORE = T
+        try:
+            R = quotes(DAY); self.assertTrue(ingest.day_file(R, DAY)); x = np.load(T / f'live/{DAY}.npz')
+            for k in ('stk_O', 'stk_C', 'stk_P', 'fnd_C', 'prf_V'):
+                np.testing.assert_allclose(x[k], full[k][0], rtol=1e-5, err_msg=k)
+            self.assertFalse(np.isfinite(x['fnd_N']).any()); self.assertFalse(ingest.day_file(R, DAY))
+            os.environ['S853_NOW'] = '2026-12-21T08:40'; ingest.fill_nav([{**q, 'regularMarketTime': int(dt.datetime(2026, 12, 21, 8, 8, tzinfo=NY).timestamp())} for q in R]); self.assertEqual(np.isfinite(np.load(T / f'live/{DAY}.npz')['fnd_N']).sum(), 60)
+            with self.assertRaises(Alarm):
+                ingest.day_file(quotes(LAST)[:50], LAST)
+            half = quotes(LAST); half = [q for i, q in enumerate(half) if q['symbol'][0] != 'S' or q['symbol'] == 'SPY' or i % 2]
+            with self.assertRaises(Alarm):
+                ingest.day_file(half, LAST)
+            self.assertFalse((T / f'live/{LAST}.npz').exists())
+        finally:
+            ingest.STORE = old; os.environ['S853_NOW'] = '2026-12-21T18:40'
+
+    def test_dates(self):
+        t = lambda *a: dt.datetime(*a, tzinfo=NY).timestamp(); self.assertEqual(str(ingest.nav_day(t(2026, 12, 22, 8, 8))), '2026-12-21'); self.assertEqual(str(ingest.nav_day(t(2026, 12, 21, 18, 30))), '2026-12-21'); self.assertEqual(str(ingest.nav_day(t(2026, 12, 28, 8, 8))), '2026-12-24')
+        self.assertEqual([(str(a), b) for a, b in (inputs.reaction(t(2026, 12, 21, 16, 5)), inputs.reaction(t(2026, 12, 21, 8, 30)), inputs.reaction(t(2026, 12, 24, 16, 5)))], [('2026-12-22', 1), ('2026-12-21', 0), ('2026-12-28', 1)])
+
+    def test_dividend_and_split(self):
+        q = dict(symbol='X', regularMarketTime=int(dt.datetime(2026, 12, 17, 16, tzinfo=NY).timestamp()), regularMarketPrice=30., ca=[dict(meta=dict(eventType='DIVIDEND', dateEpochMs=1797570000000, amount='1.5')), dict(meta=dict(eventType='SPLIT', dateEpochMs=1797570000000, splitRatio='3:1'))]); r = lists.pre_row(q, DAY); self.assertAlmostEqual(r[5], 9.5)
+
+
+class Daily(unittest.TestCase):
+    def test_day_by_day_equals_full(self):
+        """шестнадцать дней по одному, как на сервере, — те же наблюдения, сила и состояния, что у полного прогона; среди дней есть конец месяца и дни выплат"""
+        self.assertEqual(day_by_day.main(STORE, OUT, TMP / 'dbd', '2026-11-27'), [])
+
+    def test_word_changes_weekly(self):
+        R = [(0, .1, 0, 0, 0, 0, 0, 0, 'жив'), (1, .1, 0, 0, 0, 0, 0, 0, 'мало')]; D = np.array(['2026-12-18', '2026-12-21'], 'datetime64[D]'); self.assertEqual(build.week_only(list(R), D)[1], 'жив'); D = np.array(['2026-12-18', '2026-12-24'], 'datetime64[D]'); self.assertEqual(build.week_only(list(R), D)[1], 'мало')
+
+    def test_held_rule_keeps_old(self):
+        o = TMP / 'held'; shutil.copytree(OUT, o); a = (o / 'obs/weekend.csv').read_text(); P = build.main(STORE, o, daily=True, hold=('weekend',)); self.assertEqual(a, (o / 'obs/weekend.csv').read_text()); self.assertEqual(len(P['rules']), 22)
+
+
+class Journal(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(DIARY, ignore_errors=True); self.st = Diary.stamp; Diary.stamp = lambda s, p: []; self.push = publish.push; self.box = TMP / 'open'; shutil.rmtree(self.box, ignore_errors=True); self.box.mkdir(); publish.push = lambda b, fill, m: fill(self.box)
+
+    def tearDown(self):
+        Diary.stamp = self.st; publish.push = self.push
+
+    def test_lists_hidden_until_exit(self):
+        journal.record('closing', DAY, dict(adr=[['S000', 1, 3000, .01], ['S007', -1, 3000, .01]], turn=[]), dict(adr=LAST, turn=LAST)); journal.record('closing', LAST, dict(adr=[['S014', 1, 3000, .01]]), dict(adr='2026-12-22')); self.assertEqual(journal.results(), 1); journal.publish()
+        self.assertTrue((self.box / f'{DAY}/adr.json').exists() and (self.box / f'{DAY}/adr.result.json').exists()); self.assertFalse((self.box / f'{LAST}/adr.json').exists()); t = ''.join(p.read_text() for p in self.box.rglob('*') if p.is_file()); self.assertNotIn('S014', t); self.assertIn('S000', t)
+        r = load(DIARY / f'{DAY}/adr.result.json'); S = Store(STORE, str(LAST), str(LAST)); G = S.g['stk']; m = [float(G.O[0, G.ix[t]] / G.P[0, G.ix[t]] - 1) for t in ('S000', 'S007')]; self.assertAlmostEqual(r['x'], (m[0] - m[1]) / 2, 5); P = journal.page(); self.assertEqual(len(P['rows']), 2); self.assertNotIn('S014', json.dumps(P)); self.assertEqual(journal.results(), 0)
+
+    def test_record_once_and_salt(self):
+        a = dict(adr=[['S000', 1, 1, None]]); self.assertEqual(journal.record('closing', DAY, a, dict(adr=LAST)), 1); self.assertEqual(journal.record('closing', DAY, a, dict(adr=LAST)), 0); o = json.loads((DIARY / f'{DAY}/adr.json').read_text()); self.assertEqual(len(o['inputs']['соль']), 32); self.assertEqual(o['cutoff'], '2026-12-18T15:50:00-05:00'); self.assertEqual(journal.cutoff('closing', '2026-12-24'), '2026-12-24T12:50:00-05:00')
+
+    def test_missed(self):
+        dump(STATE / 'start.json', dict(diary='2026-12-01')); (STATE / 'missed.json').unlink(missing_ok=True); journal.record('morning', DAY, dict(peers=[['S000', 1, 1, None]], ins=[], report=[], ssr=[], gaps=[], traps=[]), dict(peers=DAY)); journal.missed(DAY); z = load(STATE / 'missed.json'); self.assertFalse(any(k.endswith('peers') or k.endswith('|ssr') for k in z)); self.assertIn(f'{DAY}|adr', z)
+
+    def test_broken_chain_stops_publication(self):
+        journal.record('closing', DAY, dict(adr=[['S000', 1, 1, None]]), dict(adr=LAST)); p = DIARY / f'{DAY}/adr.json'; p.write_bytes(p.read_bytes().replace(b'S000', b'S001'))
+        with self.assertRaises(RuntimeError):
+            journal.publish()
+        self.assertFalse(any(self.box.iterdir()))
+
+
+class Words(unittest.TestCase):
+    def test_letters_once(self):
+        shutil.rmtree(STATE / 'outbox', ignore_errors=True); (STATE / 'said.json').unlink(missing_ok=True); P = load(OUT / 'panel.json'); r = P['rules'][0]; n = lambda s, d: (r.update(state=s), P.update(asof=d), notify.changes(P))[2]; n('жив', '2026-12-04'); self.assertEqual(n('мало', '2026-12-11'), 0); self.assertEqual(n('не виден', '2026-12-18'), 1); self.assertEqual(n('не виден', '2026-12-18'), 0); self.assertEqual(n('мало', '2026-12-24'), 0); self.assertEqual(n('жив', '2026-12-31'), 1); self.assertEqual(n('мало', '2027-01-08'), 0); self.assertEqual(n('жив', '2027-01-15'), 0)
+        t = json.loads((STATE / f"outbox/2026-12-18-{r['id']}.json").read_text())['text']; self.assertIn('Сила стратегий · Соседи: не виден', t); self.assertIn('Было: мало данных', t); self.assertIn('МСК', t)
+        for w in ('фильтр', 'апостериор', 'б.п.', 'None'):
+            self.assertNotIn(w, t)
+
+    def test_page_json(self):
+        (STATE / 'inputs.json').unlink(missing_ok=True); seen('forms', '2026-11-03'); seen('vx', '2026-11-10'); seen('eve', '2026-12-21'); o = publish.build(with_ref=False); self.assertEqual(set(o['late']), {'s1a', 'vix'}); self.assertIn('s1a', o['notes']); self.assertEqual(next(r['state'] for r in o['panel']['rules'] if r['id'] == 'vix'), 'мало'); self.assertEqual(set(o['sig']), set(ru.IDS)); json.dumps(o, allow_nan=False); self.assertFalse(o['stale'])
+
+
+if __name__ == '__main__':
+    unittest.main()
