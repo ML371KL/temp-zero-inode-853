@@ -3,7 +3,7 @@
 # Трогает только: пользователя strategy853, /usr/local/lib/strategy853, /usr/local/etc/strategy853, /var/lib/strategy853,
 # /etc/systemd/system/strategy853*, /root/strategy853-install. Откат одной командой: bash /usr/local/lib/strategy853/ops/uninstall.sh
 set -euo pipefail
-export LC_ALL=C.UTF-8
+export LC_ALL=C.UTF-8; umask 022
 SHA=${1:?нужен коммит}; ME=strategy853; LIB=/usr/local/lib/$ME; ETC=/usr/local/etc/$ME; VAR=/var/lib/$ME; UD=/etc/systemd/system; LOG=/root/$ME-install
 URL=https://github.com/ML371KL/temp-zero-inode-853.git
 say() { printf '==> %s\n' "$*"; }
@@ -27,7 +27,7 @@ git -C "$LIB" fetch -q origin main; git -C "$LIB" merge-base --is-ancestor "$SHA
 git -C "$LIB" checkout -q --detach "$SHA"; say "код $(git -C "$LIB" log -1 --format='%h %s')"
 [[ -x $LIB/.venv/bin/python ]] || python3 -m venv "$LIB/.venv"
 "$LIB/.venv/bin/pip" install -q --disable-pip-version-check --no-cache-dir -r "$LIB/ops/requirements.txt"
-chmod -R go-w "$LIB"
+chmod -R a+rX,go-w "$LIB"; runuser -u $ME -- "$LIB/.venv/bin/python" -c "import sys; sys.path[:0]=[\"$LIB/ops\"]; import run" || { echo "код не запускается от $ME"; exit 1; }
 [[ -f $ETC/env ]] || { echo "нет $ETC/env — сначала настройки (ops/README.md)"; exit 1; }
 chown root:$ME "$ETC/env"; chmod 640 "$ETC/env"
 for f in "$LIB"/ops/systemd/*; do install -m 644 -o root -g root "$f" "$UD/"; done
