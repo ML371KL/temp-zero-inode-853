@@ -1,0 +1,100 @@
+"""Публикация. data — ветка с одним файлом latest.json (всё, что рисует страница) и копией наблюдений; ledger — дневник.
+Обе ветки живут в отдельных клонах каталога состояния; коммит только при изменении, отправка с повтором."""
+import csv, json, shutil, subprocess, time, urllib.request
+from common import *
+
+REMOTE = os.environ.get('S853_REMOTE', '')
+RULE_INPUT = {'ibit': 'eve', 'ins': 'ins', 'weekend': 'cboe', 'gaps': 'cboe', 'vix': 'vx', 'cef': 'nav', 'traps': 'hour', 's1a': 'forms', 'report': 'earn', 'exdiv': 'divs'}   # правило → вход, без которого оно стоит
+LATE_DAYS = 5                                    # столько торговых дней без входа — пометка в строке
+DEAD_DAYS = 20                                   # столько — «мало данных»
+FROZEN = {'forms': 'Новые заявки SEC пока не поступают, поэтому строка живёт на истории до 3 ноября 2026 года.'}
+
+
+def git(*a, cwd=None, check=True):
+    r = subprocess.run(['git', '-c', 'gc.autoDetach=false', *a], cwd=cwd, capture_output=True, text=True)
+    if check and r.returncode:
+        raise RuntimeError(f"git {a[0]}: {(r.stderr or r.stdout).strip()[-300:]}")
+    return r.stdout.strip()
+
+
+def clone(branch):
+    """клон одной ветки; перед записью приводится к тому, что лежит на GitHub"""
+    p = STATE / f'pub-{branch}'
+    if not (p / '.git').exists():
+        shutil.rmtree(p, ignore_errors=True); git('clone', '-q', '--single-branch', '--branch', branch, REMOTE, str(p))
+    git('fetch', '-q', 'origin', branch, cwd=p); git('reset', '-q', '--hard', f'origin/{branch}', cwd=p); git('clean', '-qfd', cwd=p)
+    return p
+
+
+def push(branch, fill, message):
+    """fill(папка) раскладывает файлы; три попытки отправки, каждая — с чистого клона"""
+    for n in range(3):
+        try:
+            p = clone(branch); fill(p); git('add', '-A', cwd=p)
+            if not git('status', '--porcelain', cwd=p):
+                return False
+            git('commit', '-q', '-m', message, cwd=p); git('push', '-q', 'origin', f'HEAD:{branch}', cwd=p); return True
+        except RuntimeError as e:
+            log(f'публикация {branch}, попытка {n + 1}: {e}')
+            if n == 2:
+                raise
+            time.sleep(15 * (n + 1))
+
+
+def ref840():
+    """здоровье бота 840 — готовый блок его открытой панели; не ответила — прежнее значение не старше недели"""
+    p = STATE / 'ref840.json'
+    try:
+        q = urllib.request.Request('https://ml371kl.github.io/temp-zero-inode-840/data/morning.json', headers={'User-Agent': 'tzi-853/1.0'})
+        m = json.loads(urllib.request.urlopen(q, timeout=30).read())['health']; k = m['params']['mu0']
+        o = dict(s=round(m['m'] / k * 100), lo=round((m['m'] - 1.28 * m['se']) / k * 100), hi=round((m['m'] + 1.28 * m['se']) / k * 100), word={'normal': 'норма', 'watch': 'наблюдение', 'alarm': 'тревога'}.get(m['status'], 'мало данных'), asof=m['asOf'])
+        dump(p, o); return o
+    except Exception as e:
+        log('панель 840 не ответила:', repr(e)[:120]); o = load(p); return o if o and o['asof'] >= str(now().date() - dt.timedelta(7)) else None
+
+
+def lateness(asof):
+    """какие правила стоят без своего входа: {правило: последний день входа} и сколько торговых дней прошло"""
+    a = dt.date.fromisoformat(asof); late, dead = {}, []
+    for r, i in RULE_INPUT.items():
+        s = seen(i)
+        if not s:
+            continue
+        n = len(cal.days(dt.date.fromisoformat(s), a)) - 1
+        if n >= LATE_DAYS:
+            late[r] = s
+            if n >= DEAD_DAYS and i not in FROZEN:
+                dead.append(r)
+    return late, dead
+
+
+def build(out=None, diary=None, with_ref=True):
+    """один JSON для страницы"""
+    out = Path(out or OUT); P = load(out / 'panel.json')
+    if not P:
+        raise RuntimeError('нет panel.json — расчёта ещё не было')
+    late, dead = lateness(P['asof'])
+    for r in P['rules']:
+        if r['id'] in dead:
+            r['state'] = 'мало'
+    keep = ('weekly', 'months', 'last', 'trades', 'states', 'be')
+    S = {r['id']: {k: v for k, v in load(out / f"sig/{r['id']}.json").items() if k in keep} for r in P['rules']}
+    notes = {r: FROZEN[i] for r, i in RULE_INPUT.items() if i in FROZEN and r in late}
+    o = dict(v=1, at=utc().isoformat(timespec='seconds').replace('+00:00', 'Z'), panel=P, sig=S, ref=ref840() if with_ref else None, diary=diary or dict(rows=[], count={}), late=late, notes=notes, stale=P['asof'] < str(cal.shift(last_open(), -1)))
+    json.dumps(o, allow_nan=False)                # NaN страница не прочтёт
+    return o
+
+
+def data(diary=None):
+    """страница: latest.json и копия наблюдений (она же резервная)"""
+    o = build(diary=diary)
+
+    def fill(p):
+        dump(p / 'latest.json', o); shutil.rmtree(p / 'obs', ignore_errors=True); shutil.copytree(OUT / 'obs', p / 'obs')
+        write(p / 'README.md', '# Данные панели «Сила стратегий»\n\n`latest.json` — то, что рисует страница. `obs/` — наблюдения каждого правила по дням, только дописывание.\n')
+    push('data', fill, f"данные за {o['panel']['asof']}")
+    return o
+
+
+if __name__ == '__main__':
+    o = data(); log('опубликовано', o['at'], 'данные за', o['panel']['asof'])

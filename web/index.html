@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Сила стратегий</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/onest-cyr.woff2" as="font" type="font/woff2" crossorigin>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#best">К списку правил</a>
+<header><b>Сила стратегий</b><nav aria-label="Разделы"><a href="#best">Лучшие</a><a href="#wait">Ждут данных</a><a href="#gone">На контроле</a><a href="#log">Что изменилось</a><a href="#diary">Дневник</a><a href="guide.html">Руководство</a></nav><span id="asof"></span><button id="theme" type="button"></button></header>
+<main>
+<section class="hero" id="hero" aria-live="polite"><p class="wait">Загружаю данные…</p></section>
+<div id="body" hidden>
+<div id="best"></div>
+<section class="facts" id="facts"></section>
+<h2 id="wait">Ждут данных</h2><p class="sub">Эффект виден, но неизвестно, достанется ли он нам: не измерены заявки, заём или котировки.</p><div id="w"></div>
+<h2 id="gone">На контроле</h2><p class="sub">Осенью 2026 года эти правила не оправдали ожиданий. Следим, не вернутся ли.</p><div id="gn"></div>
+<h2 id="log">Что изменилось</h2><ul class="log" id="lg"></ul>
+<h2 id="diary">Дневник вперёд</h2><p class="sub">Сделки записаны до события, время подтвердили две независимые службы. Записи не меняются.</p><div class="scroll"><table id="dy"></table></div><p class="sub" id="dn"></p>
+<p class="foot" id="ft"></p>
+</div>
+</main>
+<noscript><p class="wait">Для этой страницы нужен JavaScript.</p></noscript>
+<script src="app.js" defer></script>
+</body>
+</html>

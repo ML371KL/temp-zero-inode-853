@@ -1,0 +1,4 @@
+{"_что_это": "Сюда ложатся замеры настоящих цен (search2/exec-ibkr, search2/exec-theta). Файл execution.json рядом с движком; правила без строки считаются по расчётным издержкам. usd_cost — издержки книги в год, $, при её обычном размере: считать теми же сделками, что и usd в rules.json. Остальное — для показа и проверки.",
+ "peers": {"usd_cost": 0, "src": "IBKR, аукционы открытия и закрытия", "date": "ГГГГ-ММ-ДД", "n": 0, "open_slip_bps": 0.0, "open_slip_se": 0.0, "close_slip_bps": 0.0, "fill_rate": 1.0},
+ "traps": {"usd_cost": 0, "src": "IBKR, тики первого часа", "date": "ГГГГ-ММ-ДД", "n": 0, "fill_rate": 0.0, "spread_bps": 0.0},
+ "weekend": {"usd_cost": 0, "src": "ThetaData, котировки конца дня", "date": "ГГГГ-ММ-ДД", "n": 0, "bidask_bps": 0.0}}

@@ -1,0 +1,4 @@
+# Cloudflare Pages: tzi-853 → https://tzi-853.pages.dev. Выкладка — ops/README.md.
+name = "tzi-853"
+pages_build_output_dir = "web"
+compatibility_date = "2026-11-01"

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.wrangler/
+node_modules/
+*.npz
+!engine/models/*.npz
+env
+*.key
+.DS_Store
