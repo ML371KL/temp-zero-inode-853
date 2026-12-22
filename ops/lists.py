@@ -178,5 +178,7 @@ def _cut(c, T):
 
 
 def _ibit(X, q, day):
+    if cal.half(day):
+        return []                                  # в короткий день вечерних торгов до 18:00 нет, и в истории правила таких дней тоже нет
     o, p = q.get('regularMarketOpen'), q.get('regularMarketPrice'); e = X.eve(); g = e['ticker'] == 'IBIT'; s = e['c'][g] / e['o'][g] - 1; sg = rsd(s, 42, 42)[-1]
     return [['IBIT', 1, 1., None]] if o and p and day_of(q['regularMarketTime']) == day and np.isfinite(sg) and p / o - 1 < -.25 * sg else []
