@@ -13,7 +13,7 @@ const NOTE = {
   hot_s: 'Сила и деньги за год расходятся: деньги принесли несколько сотен самых сильных ставок, а на широком срезе преимущества перед средней горячей бумагой не осталось. Судим по срезу: сделок в нём в десятки раз больше.',
   news: 'За год вышел минус, а сила почти не сдвинулась: ночей мало, и разброс во много раз больше эффекта. Отличить невезение от пропажи пока нельзя.',
   ibit: 'Жив, но на контроле: заранее записанную проверку осени 2026 года правило не прошло. Опора короткая и найдена после большого перебора, поэтому 100 % скорее завышены.',
-  traps: 'Опора короткая и найдена после большого перебора, поэтому 100 % скорее завышены.',
+  traps: 'Неизвестно, достанутся ли нам удачные сделки: заявки ещё не измерены. Опора короткая и найдена после большого перебора, поэтому 100 % скорее завышены.',
 };
 const CONFLICT = 'За год деньги вышли не такими, как обещает сила: сделок мало, и разброс больше самого эффекта.';
 
@@ -30,12 +30,13 @@ const pl = (n, a, b, e) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n 
 const cents = (v, of) => { const n = Math.abs(v) < 10 ? Math.round(Math.abs(v) * 10) / 10 : Math.round(Math.abs(v)); return n % 1 ? 'цента' : of ? pl(n, 'цента', 'центов', 'центов') : pl(n, 'цент', 'цента', 'центов'); };
 const by = g => P.rules.filter(r => r.grp === g);
 const nm = a => a.map(r => '«' + esc(r.name) + '»').join(', ');
-/* деньги: вся полоса справа от метки, поверх неё или слева */
-const money = r => r.be == null ? 'издержки не измерены' : r.lo > r.be ? 'окупается' : r.hi < r.be ? 'не окупается' : 'на грани';
+/* деньги: вся полоса справа от метки, поверх неё или слева. Вне лучших слово честно говорит, что издержки пока посчитаны, а не измерены */
+const pays = r => r.be == null ? 'издержки не измерены' : r.lo > r.be ? 'окупается' : r.hi < r.be ? 'не окупается' : 'на грани';
+const money = r => (r.be != null && r.grp !== 'best' && r.cost_src !== 'замер' ? 'по расчёту ' : '') + pays(r);
 
 function hero() {
   const B = by('best'), G = by('gone'), is = s => B.filter(r => r.state === s);
-  const alive = B.filter(r => r.state === 'жив' || r.state === 'вернулся'), pay = alive.filter(r => money(r) === 'окупается'), edge = alive.length - pay.length;
+  const alive = B.filter(r => r.state === 'жив' || r.state === 'вернулся'), pay = alive.filter(r => pays(r) === 'окупается'), edge = alive.length - pay.length;
   const bad = is('не виден'), wk = is('слабеет'), lw = is('мало'), gd = G.filter(r => r.state === 'не виден'), gb = G.filter(r => r.state === 'вернулся');
   const weak = B.map(r => r.s).sort((a, b) => a - b)[B.length >> 1] < 90;
   const h1 = bad.length ? 'Часть сигналов пропала' : wk.length ? 'Есть сигнал, который слабеет'
@@ -56,10 +57,16 @@ function row(r) {
     + `<span class="pc">${min(r.s)} %</span><span class="st">${stn(r.state)}<small>${money(r)}</small></span></button></div>`;
 }
 
+/* одна пометка под шкалой лучших: у кого издержки ещё посчитаны, а не измерены */
+function calc() {
+  const B = by('best'), m = B.filter(r => r.cost_src === 'замер');
+  return m.length === B.length ? '' : `<span>издержки пока по расчёту${m.length ? ', кроме: ' + nm(m) : ''}</span>`;
+}
+
 function facts() {
   const B = by('best'), ch = P.changes[0], nx = P.rules.filter(r => r.grp === 'best' && r.next[0] && !/кажд/.test(r.next[2])).sort((a, b) => a.next[0] < b.next[0] ? -1 : 1)[0];
   const E = B.filter(r => r.eta_gone && r.eta_gone[0]).map(r => r.eta_gone[0]).sort((a, b) => a - b), R = X.ref;
-  $('#facts').innerHTML = `<div><small>Последняя перемена</small><b>${ch ? d(ch[0], 0) : '—'}</b><span>${ch ? esc(ch[2]) + ': ' + stn(ch[3]) + ' → ' + stn(ch[4]) : 'за четыре месяца перемен не было'}</span></div>`
+  $('#facts').innerHTML = `<div><small>Последняя перемена</small><b>${ch ? d(ch[0], 0) : '—'}</b><span>${ch ? esc(ch[2]) + ': ' + stn(ch[3]) + ' → ' + stn(ch[4]) + (ch[5] ? ', ' + esc(ch[5]) : '') : 'за четыре месяца перемен не было'}</span></div>`
     + (nx ? `<div><small>Ближайшее окно</small><b>${d(nx.next[0], 0)} — ${d(nx.next[1], 0)}</b><span>${esc(nx.name)}: ${esc(nx.next[2])}</span></div>` : '<div><small>Ближайшее окно</small><b>—</b><span></span></div>')
     + `<div><small>Если сигнал пропадёт</small><b>${E.length ? `Узнаем через ${E[0]}–${E[E.length - 1]} мес.` : 'Срок не посчитан'}</b><span>Быстрее нельзя: дневной шум больше самого эффекта</span></div>`
     + (R ? `<div><small>Для сравнения — бот 840</small><b>${min(R.s)} % обычного</b><span>разброс ${min(R.lo)}–${R.hi} %, «${esc(R.word)}» по его панели</span></div>` : '<div><small>Для сравнения — бот 840</small><b>—</b><span>его панель сейчас не ответила</span></div>');
@@ -93,6 +100,7 @@ const pct = v => (v > 0 ? '+' : '') + min(String(v).replace('.', ',')) + ' %';
 const sg = v => `<td class="${v >= 0 ? 'p' : 'm'}">${pct(v)}</td>`;
 
 function when(r) {
+  if (X.nodata && X.nodata.includes(r.id)) return ['Когда придут данные', 'без новых сделок ни пропажу, ни силу не увидеть'];
   if (r.slow) { const n = Math.max(2, Math.ceil(r.need_years)); return ['Нужны годы', `чтобы отличить живой эффект от нуля — около ${n} ${pl(n, 'года', 'лет', 'лет')} наблюдений`]; }
   if (r.state === 'не виден') return r.eta_back && r.eta_back[0] ? [`Через ${r.eta_back[0]} мес.`, 'увидим возвращение, если эффект оживёт сегодня'] : ['Не раньше 5 лет', 'увидим возвращение'];
   return r.eta_gone && r.eta_gone[0] ? [`Через ${r.eta_gone[0]} мес.`, `увидим пропажу, если эффект исчез сегодня${r.eta_gone[1] ? '; в 8 случаях из 10 — до ' + r.eta_gone[1] : ''}`] : ['Не раньше 5 лет', 'увидим пропажу'];
@@ -141,9 +149,9 @@ function render() {
   const a = $('#asof'), late = X.stale || (Date.now() - Date.parse(X.at)) / 36e5 > 30 + 24 * ([0, 1].includes(new Date().getDay()) ? 2 : 0);
   a.textContent = (late ? 'обновление задержалось, ' : '') + 'данные за ' + d(P.asof, 0); a.className = late ? 'late' : '';
   hero(); facts(); diary();
-  $('#best').innerHTML = AXIS + by('best').map(row).join('') + '<div class="key"><span><em class="k3"></em>сила сейчас</span><span><em class="k1"></em>где она с вероятностью 80 %</span><span><em class="k2"></em>левее — издержки съедают доход</span></div>';
+  $('#best').innerHTML = AXIS + by('best').map(row).join('') + '<div class="key"><span><em class="k3"></em>сила сейчас</span><span><em class="k1"></em>где она с вероятностью 80 %</span><span><em class="k2"></em>левее — издержки съедают доход</span>' + calc() + '</div>';
   $('#w').innerHTML = AXIS + by('wait').map(row).join(''); $('#gn').innerHTML = AXIS + by('gone').map(row).join('');
-  $('#lg').innerHTML = P.changes.map(q => `<li><time datetime="${q[0]}">${d(q[0])}</time><span><b>${esc(q[2])}</b>: ${stn(q[3])} → ${stn(q[4])}</span></li>`).join('') || '<li>Перемен не было</li>';
+  $('#lg').innerHTML = P.changes.map(q => `<li><time datetime="${q[0]}">${d(q[0])}</time><span><b>${esc(q[2])}</b>: ${stn(q[3])} → ${stn(q[4])}${q[5] ? ', ' + esc(q[5]) : ''}</span></li>`).join('') || '<li>Перемен не было</li>';
   $('#ft').innerHTML = `100 % — средняя сила правила с 2015 года до 14 августа 2026-го. Состояние пересматривается по пятницам. Из двух десятков правил одно ложное сообщение в год — норма. Версия правил ${esc(P.version)}, отпечаток ${esc(P.code)}. Подробности — в <a href="guide.html">руководстве</a>.`;
   $('#body').hidden = false;
   document.querySelectorAll('.row>button').forEach(b => b.onclick = () => toggle(b));

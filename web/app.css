@@ -122,7 +122,7 @@ h2{margin-top:44px}
 .skip{position:absolute;left:-9999px}.skip:focus{left:var(--g);top:8px;background:var(--bg);padding:6px 12px;z-index:9}
 /* руководство */
 .guide>*{max-width:760px}.guide h1{font-size:34px;line-height:1.15;letter-spacing:-.02em;margin:40px 0 12px}.guide h2{margin:44px 0 8px}.guide p,.guide li{font-size:17px;line-height:1.6}.guide ul{padding-left:20px}.guide table{margin:14px 0}.guide td,.guide th{padding:8px 12px 8px 0;vertical-align:top;font-size:15px}.guide td{text-align:left}.guide th{text-align:left}.guide .lead{font-size:19px;color:var(--soft)}
-@media(max-width:860px){.big em{margin-top:10px}.st{text-align:right}.guide h1{font-size:28px}}
+@media(max-width:860px){.big em{margin-top:10px}.st{text-align:right;max-width:104px}.guide h1{font-size:28px}}
 .halo{paint-order:stroke;stroke:var(--bg);stroke-width:4px}
 #dy td+td,#dy th+th{padding-left:14px}#dy td:nth-child(2),#dy td:nth-child(3){white-space:nowrap}#dn{margin-top:14px}
 @media(max-width:600px){#dy td:nth-child(3),#dy th:nth-child(3){display:none}}

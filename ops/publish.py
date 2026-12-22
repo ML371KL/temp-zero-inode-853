@@ -4,10 +4,10 @@ import csv, json, shutil, subprocess, time, urllib.request
 from common import *
 
 REMOTE = os.environ.get('S853_REMOTE', '')
-RULE_INPUT = {'ibit': 'eve', 'ins': 'ins', 'weekend': 'cboe', 'gaps': 'cboe', 'vix': 'vx', 'cef': 'nav', 'traps': 'hour', 's1a': 'forms', 'report': 'earn', 'exdiv': 'divs'}   # правило → вход, без которого оно стоит
+RULE_INPUT = {'ibit': 'eve', 'news': 'cboe', 'ins': 'ins', 'weekend': 'cboe', 'gaps': 'cboe', 'vix': 'vx', 'cef': 'nav', 'traps': 'hour', 's1a': 'forms', 'report': 'earn', 'exdiv': 'divs'}   # правило → вход, без которого оно стоит; всем остальным хватает цен дня
 LATE_DAYS = 5                                    # столько торговых дней без входа — пометка в строке
-DEAD_DAYS = 20                                   # столько — «мало данных»
-FROZEN = {'forms': 'Новые заявки SEC пока не поступают, поэтому строка живёт на истории до 3 ноября 2026 года.'}
+DEAD_DAYS = 20                                   # столько — «мало данных», каким бы ни было слово расчёта
+WHY = {'forms': 'Новые заявки SEC пока не поступают: последние — за 3 ноября 2026 года.'}
 
 
 def git(*a, cwd=None, check=True):
@@ -53,18 +53,28 @@ def ref840():
         log('панель 840 не ответила:', repr(e)[:120]); o = load(p); return o if o and o['asof'] >= str(now().date() - dt.timedelta(7)) else None
 
 
-def lateness(asof):
-    """какие правила стоят без своего входа: {правило: последний день входа} и сколько торговых дней прошло"""
-    a = dt.date.fromisoformat(asof); late, dead = {}, []
-    for r, i in RULE_INPUT.items():
-        s = seen(i)
-        if not s:
-            continue
-        n = len(cal.days(dt.date.fromisoformat(s), a)) - 1
+def lateness(P):
+    """каким правилам давно не приходит вход: {правило: последний день данных}, и у кого он не приходит DEAD_DAYS торговых дней. Одинаково для всех: нет цен дня — стоят все"""
+    now_, late, dead = last_open(), {}, []
+    for r in P['rules']:
+        s = min(P['asof'], seen(RULE_INPUT.get(r['id'], '')) or P['asof']); n = len(cal.days(dt.date.fromisoformat(s), now_)) - 1
         if n >= LATE_DAYS:
-            late[r] = s
-            if n >= DEAD_DAYS and i not in FROZEN:
-                dead.append(r)
+            late[r['id']] = s
+        if n >= DEAD_DAYS:
+            dead.append(r['id'])
+    return late, dead
+
+
+def no_data(P, sig=None):
+    """без новых данных уверенности быть не может: слово таких правил — «мало данных» с того дня, как прошло DEAD_DAYS торговых дней. Сила и числа остаются последними известными"""
+    late, dead = lateness(P)
+    for r in P['rules']:
+        if r['id'] not in dead or r['state'] == 'мало':
+            continue
+        d = str(cal.shift(dt.date.fromisoformat(late[r['id']]), DEAD_DAYS)); P['changes'] = sorted([c for c in P['changes'] if c[1] != r['id'] or c[0] < d] + [[d, r['id'], r['name'], r['state'], 'мало', 'нет новых данных']], reverse=True)
+        if sig:
+            sig[r['id']]['states'] = [x for x in sig[r['id']]['states'] if x[0] < d] + [[d, 'мало']]
+        r.update(prev=r['state'], state='мало', since=d)
     return late, dead
 
 
@@ -73,14 +83,10 @@ def build(out=None, diary=None, with_ref=True):
     out = Path(out or OUT); P = load(out / 'panel.json')
     if not P:
         raise RuntimeError('нет panel.json — расчёта ещё не было')
-    late, dead = lateness(P['asof'])
-    for r in P['rules']:
-        if r['id'] in dead:
-            r['state'] = 'мало'
     keep = ('weekly', 'months', 'last', 'trades', 'states', 'be')
     S = {r['id']: {k: v for k, v in load(out / f"sig/{r['id']}.json").items() if k in keep} for r in P['rules']}
-    notes = {r: FROZEN[i] for r, i in RULE_INPUT.items() if i in FROZEN and r in late}
-    o = dict(v=1, at=utc().isoformat(timespec='seconds').replace('+00:00', 'Z'), panel=P, sig=S, ref=ref840() if with_ref else None, diary=diary or dict(rows=[], count={}), late=late, notes=notes, stale=P['asof'] < str(cal.shift(last_open(), -1)))
+    late, dead = no_data(P, S); notes = {r: WHY[i] for r, i in RULE_INPUT.items() if i in WHY and r in late}
+    o = dict(v=1, at=utc().isoformat(timespec='seconds').replace('+00:00', 'Z'), panel=P, sig=S, ref=ref840() if with_ref else None, diary=diary or dict(rows=[], count={}), late=late, nodata=dead, notes=notes, stale=P['asof'] < str(cal.shift(last_open(), -1)))
     json.dumps(o, allow_nan=False)                # NaN страница не прочтёт
     return o
 

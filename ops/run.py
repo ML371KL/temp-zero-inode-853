@@ -114,7 +114,7 @@ def day_done(d):
     D = Store(STORE, groups=()).days; S = Store(STORE, str(D[-140]), groups=('stk', 'fnd')); soft('первый час', inputs.hour, y, S, Ctx(S), d); del S
     P = calc(); soft('итоги', journal.results)
     if cal.nxt(d).isocalendar()[:2] != d.isocalendar()[:2]:
-        soft('письма', notify.changes, P)
+        publish.no_data(P); soft('письма', notify.changes, P)        # «мало данных» из-за молчащего входа — не повод для письма
     show(); soft('списки на открытие', evening, d); soft('сверка с рядами', ingest.etalon, y, d); feed.tidy(); show()         # второй раз — с вечерними записями и сверкой
 
 

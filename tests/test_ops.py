@@ -99,6 +99,23 @@ class Daily(unittest.TestCase):
         o = TMP / 'held'; shutil.copytree(OUT, o); a = (o / 'obs/weekend.csv').read_text(); P = build.main(STORE, o, daily=True, hold=('weekend',)); self.assertEqual(a, (o / 'obs/weekend.csv').read_text()); self.assertEqual(len(P['rules']), 22)
 
 
+class NoData(unittest.TestCase):
+    def tearDown(self):
+        os.environ['S853_NOW'] = '2026-12-21T18:40'; (STATE / 'inputs.json').unlink(missing_ok=True); (STATE / 'said.json').unlink(missing_ok=True); shutil.rmtree(STATE / 'outbox', ignore_errors=True)
+
+    def words(self, **last):
+        (STATE / 'inputs.json').unlink(missing_ok=True); [seen(k, v) for k, v in last.items()]; P = load(OUT / 'panel.json'); [r.update(state='жив') for r in P['rules']]; publish.no_data(P); return {r['id']: r['state'] for r in P['rules']}, P
+
+    def test_same_rule_for_everybody(self):
+        """19 торговых дней без входа — ещё «жив», 20 — «мало данных»; встали цены — это касается всех"""
+        w, _ = self.words(ins=str(cal.shift(LAST, -19)), eve=str(cal.shift(LAST, -20))); self.assertEqual([w['ins'], w['ibit'], w['peers']], ['жив', 'мало', 'жив'])
+        os.environ['S853_NOW'] = f'{cal.shift(LAST, 20)}T18:40'; w, _ = self.words(); self.assertEqual(set(w.values()), {'мало'})
+
+    def test_no_letter_about_it(self):
+        """ни когда слово сменилось из-за молчащего входа, ни когда данные вернулись"""
+        (STATE / 'said.json').unlink(missing_ok=True); _, P = self.words(); notify.changes(P, first=True); _, P = self.words(eve='2026-10-01'); self.assertEqual(notify.changes(P), 0); _, P = self.words(eve=str(LAST)); self.assertEqual(notify.changes(P), 0)
+
+
 class Cost(unittest.TestCase):
     def test_measured_cost_moves_only_money(self):
         """замер издержек даёт метку и деньги, а силу и слово не трогает"""
@@ -144,7 +161,10 @@ class Words(unittest.TestCase):
             self.assertNotIn(w, t)
 
     def test_page_json(self):
-        (STATE / 'inputs.json').unlink(missing_ok=True); seen('forms', '2026-11-03'); seen('vx', '2026-11-10'); seen('eve', '2026-12-21'); o = publish.build(with_ref=False); self.assertEqual(set(o['late']), {'s1a', 'vix'}); self.assertIn('s1a', o['notes']); self.assertEqual(next(r['state'] for r in o['panel']['rules'] if r['id'] == 'vix'), 'мало'); self.assertEqual(set(o['sig']), set(ru.IDS)); json.dumps(o, allow_nan=False); self.assertFalse(o['stale'])
+        (STATE / 'inputs.json').unlink(missing_ok=True); seen('forms', '2026-11-03'); seen('vx', '2026-11-10'); seen('eve', '2026-12-21'); o = publish.build(with_ref=False); self.assertEqual(set(o['late']), {'s1a', 'vix'}); self.assertEqual(set(o['nodata']), {'s1a', 'vix'}); self.assertIn('s1a', o['notes']); self.assertEqual({r['state'] for r in o['panel']['rules'] if r['id'] in o['nodata']}, {'мало'}); r = next(r for r in load(OUT / 'panel.json')['rules'] if r['id'] == 's1a')
+        if r['state'] != 'мало':
+            self.assertEqual(next(c for c in o['panel']['changes'] if c[1] == 's1a'), ['2026-12-02', 's1a', r['name'], r['state'], 'мало', 'нет новых данных']); self.assertEqual(o['sig']['s1a']['states'][-1], ['2026-12-02', 'мало'])
+        self.assertEqual(set(o['sig']), set(ru.IDS)); json.dumps(o, allow_nan=False); self.assertFalse(o['stale'])
 
 
 if __name__ == '__main__':
