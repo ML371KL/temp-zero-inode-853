@@ -103,8 +103,7 @@ def snapshot(label, syms=None):
         for r in R:
             f.write(json.dumps({**{k: r.get(k) for k in FIELDS}, 'ca': r.get('corporateActions') or None}, ensure_ascii=False) + '\n')
     q.rename(p); log(f'снимок {p.name}: спросил {len(syms)}, получил {len(R)}, путь {way}, запросов {y.n}, {time.time() - t0:.0f} с')
-    keep_schedule(R)
-    return read(p), p
+    R = read(p); keep_schedule(R); return R, p
 
 
 def read(p):
