@@ -115,7 +115,7 @@ def day_done(d):
     P = calc(); soft('итоги', journal.results)
     if cal.nxt(d).isocalendar()[:2] != d.isocalendar()[:2]:
         soft('письма', notify.changes, P)
-    show(); soft('списки на открытие', evening, d); soft('сверка с рядами', ingest.etalon, y, d); feed.tidy()
+    show(); soft('списки на открытие', evening, d); soft('сверка с рядами', ingest.etalon, y, d); feed.tidy(); show()         # второй раз — с вечерними записями и сверкой
 
 
 def evening(d):
