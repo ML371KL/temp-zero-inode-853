@@ -13,15 +13,13 @@ from common import *
 import feed, ingest, inputs, journal, lists, notify, publish
 from yahoo import YahooError
 
-WARN = []                                        # мелкие отказы прогона: в журнал и в код 8
-
 
 def soft(name, f, *a):
     """вход не ответил — его правила пропустят день, остальные считаются"""
     try:
         return f(*a)
     except Exception as e:
-        log(f'!! {name}: {e!r}'[:400]); WARN.append(name); return None
+        warn(f'{name}: {e!r}'[:200]); return None
 
 
 def trading(d, what):
@@ -60,7 +58,7 @@ def morning():
         L.pop('ins', None)
     journal.record('morning', d, L, {k: d for k in L}, path, note)
     if late_ins:
-        WARN.append('вторая книга инсайдеров: лента 840 не пришла до срока')
+        warn('вторая книга инсайдеров: лента 840 не пришла до срока')
 
 
 # ---------------------------------------------------------------- перед закрытием
@@ -92,7 +90,7 @@ def calc():
         log('ждут своего входа:', hold)
     rep = {}; P = build.main(STORE, OUT, daily=True, hold=hold, report=rep); ch = {k: v[1] for k, v in rep.items() if v[1]}; log('дописано наблюдений:', {k: v[0] for k, v in rep.items() if v[0]})
     if ch:
-        WARN.append(f'прошлые наблюдения вышли бы другими: {ch}')
+        warn(f'прошлые наблюдения вышли бы другими: {ch}')
     return P
 
 

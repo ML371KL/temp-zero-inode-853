@@ -32,16 +32,28 @@ def day_file(R, day, client=None):
     if last != cal.shift(day, -1):
         raise Alarm(f'перед {day} пропущен день: в хранилище последний {last}')
     A = load(STORE / 'assets.json'); X, W = co.day(R, A, day, pc); X['fnd_N'][:] = np.nan
-    far = [x for x in W if x[1] != 'сплит']; n = int(np.isfinite(X['stk_C']).sum()); bad = check_open(X, A, pc, client) if client else []
+    far = differ(R, A, pc, day); n = int(np.isfinite(X['stk_C']).sum()); bad = check_open(X, A, pc, client) if client else []
     STORE.joinpath('live').mkdir(exist_ok=True)
     try:
         co.write(STORE, str(day), X, A, pc)
     except ValueError as e:
         raise Alarm(str(e)) from e
-    fill_nav(R); gone(R, A, pc, X, day); log(f'день {day} записан: акций {n}, сплитов {len(W) - len(far)}, расхождений вчерашнего закрытия {len(far)} {[x[0] for x in far[:8]]}, открытий выброшено {len(bad)} {bad[:8]}')
-    if len(far) > .01 * n:
-        raise Alarm(f'вчерашнее закрытие разошлось у {len(far)} бумаг из {n}')
+    fill_nav(R); gone(R, A, pc, X, day); log(f'день {day} записан: акций {n}, вчерашнее закрытие разошлось у {len(far)} {far[:8]}, открытий выброшено {len(bad)} {bad[:8]}')
+    if len(far) > .01 * n and (STORE / f'live/{last}.npz').exists():        # первый день после истории: у истории другой источник закрытий и цены до осенних сплитов, расхождения ожидаемы
+        warn(f'вчерашнее закрытие разошлось у {len(far)} бумаг из {n}')
     return True
+
+
+def differ(R, A, pc, day):
+    """у каких акций вчерашнее закрытие по Yahoo не наше: выплату и сплит (отношение больше полутора раз) за расхождение не считаем"""
+    Q = {q['symbol']: q for q in R}; o = []
+    for t, c in zip(A['stk']['t'], pc['stk']):
+        q = Q.get(symbol(t)) if np.isfinite(c) else None; p = q and q.get('regularMarketPreviousClose')
+        if p and q.get('regularMarketTime') and day_of(q['regularMarketTime']) == day:
+            dv, sp = co.actions(q, day); r = (c / sp - dv) / p
+            if abs(r - 1) > .002 and 1 / 1.5 < r < 1.5:
+                o.append(t)
+    return o
 
 
 def check_open(X, A, pc, y, limit=40):

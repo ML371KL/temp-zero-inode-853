@@ -25,6 +25,8 @@ def pre_row(q, day):
     if q.get('marketState') == 'REGULAR' and q.get('regularMarketOpen'):
         return None
     O = m if m and mt and day_of(mt) == day else (a + b) / 2 if a and b and 0 < a - b < .01 * a and abs((a + b) / 2 / P - 1) < .5 else P
+    if min(abs(O / P * k - 1) for k in (2, 3, 4, 5, 8, 10, 15, 20, 25, 30, 40, 50, .5, 1 / 3, .25, .2, .1)) < .03 and not 1 / 1.45 < O / P < 1.45:
+        return None                                # похоже на сплит, о котором котировка ещё не сказала: такая ночь — не движение цены
     return O, O, O, O, 0., P
 
 
