@@ -99,6 +99,18 @@ class Daily(unittest.TestCase):
         o = TMP / 'held'; shutil.copytree(OUT, o); a = (o / 'obs/weekend.csv').read_text(); P = build.main(STORE, o, daily=True, hold=('weekend',)); self.assertEqual(a, (o / 'obs/weekend.csv').read_text()); self.assertEqual(len(P['rules']), 22)
 
 
+class Cost(unittest.TestCase):
+    def test_measured_cost_moves_only_money(self):
+        """замер издержек даёт метку и деньги, а силу и слово не трогает"""
+        P = load(OUT / 'panel.json'); r = next(x for x in P['rules'] if x['id'] == 'weekend'); E = json.loads((H / 'engine/execution.json').read_text()); K = json.loads((H / 'engine/rules.json').read_text())['rules']['weekend']; self.assertEqual(r['be'], round(E['weekend']['usd_cost'] / K['usd'] * 100)); self.assertEqual(r['cost_src'], 'замер'); self.assertIsNotNone(r['usd12'])
+        self.assertEqual(round(2.1e-4 * 1e5 * K['per_year']), E['weekend']['usd_cost']); old = build.H; build.H = TMP / 'noexec'; shutil.copytree(H / 'engine', build.H, ignore=shutil.ignore_patterns('execution.json', '__pycache__'))
+        try:
+            o = TMP / 'noexec_out'; shutil.copytree(OUT, o); q = next(x for x in build.main(STORE, o, daily=True)['rules'] if x['id'] == 'weekend')
+        finally:
+            build.H = old
+        self.assertIsNone(q['be']); self.assertEqual([q[k] for k in ('s', 'lo', 'hi', 'state')], [r[k] for k in ('s', 'lo', 'hi', 'state')])
+
+
 class Journal(unittest.TestCase):
     def setUp(self):
         shutil.rmtree(DIARY, ignore_errors=True); self.st = Diary.stamp; Diary.stamp = lambda s, p: []; self.push = publish.push; self.box = TMP / 'open'; shutil.rmtree(self.box, ignore_errors=True); self.box.mkdir(); publish.push = lambda b, fill, m: fill(self.box)

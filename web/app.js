@@ -26,6 +26,8 @@ const x = v => (Math.max(LO, Math.min(HI, v)) - LO) / (HI - LO) * 100;
 const usd = v => v == null ? '—' : (v < 0 ? '−' : '') + '$' + (Math.abs(v) >= 1000 ? (Math.abs(v) / 1000).toFixed(1).replace('.', ',').replace(',0', '') + ' тыс.' : Math.abs(v));
 const c = v => v == null ? '—' : min((Math.abs(v) < 10 ? Math.round(v * 10) / 10 : Math.round(v)).toLocaleString('ru'));
 const pl = (n, a, b, e) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? b : e;
+/* «22 цента», «706 центов», «9,3 цента»; после «из» — «из 21 цента», «из 22 центов» */
+const cents = (v, of) => { const n = Math.abs(v) < 10 ? Math.round(Math.abs(v) * 10) / 10 : Math.round(Math.abs(v)); return n % 1 ? 'цента' : of ? pl(n, 'цента', 'центов', 'центов') : pl(n, 'цент', 'цента', 'центов'); };
 const by = g => P.rules.filter(r => r.grp === g);
 const nm = a => a.map(r => '«' + esc(r.name) + '»').join(', ');
 /* деньги: вся полоса справа от метки, поверх неё или слева */
@@ -99,14 +101,15 @@ function note(r) {
   const a = [];
   if (NOTE[r.id]) a.push(NOTE[r.id]);
   else if (r.usd[0] != null && r.usd12 != null && Math.abs(r.usd12) >= 100 && Math.sign(r.usd[0]) !== Math.sign(r.usd12)) a.push(CONFLICT);
+  if (r.note) a.push(esc(r.note));
   if (X.notes && X.notes[r.id]) a.push(esc(X.notes[r.id]));
   return a.map(t => `<p class="note">${t}</p>`).join('');
 }
 function card(r) {
   const S = X.sig[r.id], w = when(r), el = document.createElement('div');
   el.className = 'det';
-  el.innerHTML = `<p>${esc(r.what)}. ${esc(r.hold)}.</p>${note(r)}<div class="g4"><div><small>Эффект сейчас</small><b>${c(r.eff)} из ${c(r.ref)} центов</b><span>со $100 за ${r.unit === 'сделка' ? 'сделку' : esc(r.unit)}, до издержек</span></div>`
-    + `<div><small>Издержки</small><b>${r.cost == null ? 'не измерены' : c(r.cost) + ' центов'}</b><span>${r.cost == null ? 'ждём настоящих котировок' : r.cost_src === 'замер' ? 'по настоящим ценам' : 'пока расчёт, не замер'}</span></div>`
+  el.innerHTML = `<p>${esc(r.what)}. ${esc(r.hold)}.</p>${note(r)}<div class="g4"><div><small>Эффект сейчас</small><b>${c(r.eff)} из ${c(r.ref)} ${cents(r.ref, 1)}</b><span>со $100 за ${r.unit === 'сделка' ? 'сделку' : esc(r.unit)}, до издержек</span></div>`
+    + `<div><small>Издержки</small><b>${r.cost == null ? 'не измерены' : c(r.cost) + ' ' + cents(r.cost)}</b><span>${r.cost == null ? 'ждём настоящих котировок' : r.cost_src === 'замер' ? esc(r.cost_text || 'по настоящим ценам') : 'пока расчёт, не замер'}</span></div>`
     + `<div><small>Деньги при этой силе</small><b>${r.usd[0] == null ? '—' : usd(r.usd[0]) + ' в год'}</b><span>${r.usd[0] == null ? '' : 'от ' + usd(r.usd[1]) + ' до ' + usd(r.usd[2]) + ' на счёт $100 тыс.; за год вышло ' + usd(r.usd12)}</span></div>`
     + `<div><small>Когда ждать вывода</small><b>${w[0]}</b><span>${w[1]}</span></div></div>`
     + `<div class="tabs"><button type="button" aria-pressed="true" data-v="s">Сила</button><button type="button" aria-pressed="false" data-v="m">${r.cost == null ? 'Доход до издержек' : 'Доход после издержек'}</button></div><div class="cv"></div>`
