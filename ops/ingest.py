@@ -124,7 +124,7 @@ def verify(R, day):
         raise Alarm(f'сверка закрытий {day}: сверено {n}, разошлись {b}')
 
 
-def etalon(y, day, k=60):
+def etalon(y, day, k=200):
     """выборочная сверка файла дня с рядом Yahoo по одной бумаге: открытие и закрытие, б.п."""
     S = Store(STORE, str(day), str(day), fields={g: ('O', 'C') for g in GR}, trim=False); G = S.g['stk']; u = np.flatnonzero(np.isfinite(G.C[-1])); rg = np.random.default_rng(int(str(day).replace('-', ''))); o = []
     for i in rg.choice(u, min(k, len(u)), replace=False):
