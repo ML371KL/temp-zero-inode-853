@@ -4,6 +4,7 @@ const $ = s => document.querySelector(s);
 const MO = 'янв фев мар апр мая июн июл авг сен окт ноя дек'.split(' ');
 const CLS = { 'жив': 'ok', 'слабеет': 'weak', 'не виден': 'dead', 'вернулся': 'back', 'мало': 'low' };
 const NUM = ['ни один', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь'];
+const GEN = ['', 'одного', 'двух', 'трёх', 'четырёх', 'пяти', 'шести', 'семи'];
 const LO = -25, HI = 175;
 
 /* Пояснения к правилам, где сила и деньги за год спорят или опора выбрана перебором. */
@@ -37,8 +38,8 @@ function hero() {
   const weak = B.map(r => r.s).sort((a, b) => a - b)[B.length >> 1] < 90;
   const h1 = bad.length ? 'Часть сигналов пропала' : wk.length ? 'Есть сигнал, который слабеет'
     : 'Главные сигналы живы' + (!edge ? ' и уверенно окупаются' : !pay.length ? ', но денег уверенно не даёт ни один' : `, но деньги уверенно ${pay.length === 1 ? 'даёт' : 'дают'} только ${NUM[pay.length] || pay.length}`);
-  const p = (weak ? 'Большинство слабее обычного. ' : '')
-    + (pay.length && edge ? `Издержки уверенно покрыты: ${nm(pay)}; у остальных живых — на грани. ` : '')
+  const tail = pay.length && edge ? `у ${GEN[edge] || edge} издержки на грани` : '';
+  const p = (weak ? 'Большинство слабее обычного' + (tail ? ', ' + tail : '') + '. ' : tail ? tail[0].toUpperCase() + tail.slice(1) + '. ' : '')
     + (lw.length ? `По ${lw.length === 1 ? 'одному' : lw.length} — ${nm(lw)} — данных мало. ` : '')
     + (gb.length ? 'Вернулся: ' + nm(gb) + '. ' : 'Из провалившихся осенью никто не вернулся' + (gd.length ? `: ${nm(gd)} не видны.` : '.'));
   $('#hero').innerHTML = `<div class="kick ${bad.length ? 'b' : wk.length ? 'w' : ''}">${bad.length ? 'Пропал: ' + nm(bad) : wk.length ? 'Слабеет: ' + nm(wk) : 'Ни один из лучших не пропал'}</div>`
@@ -104,7 +105,7 @@ function note(r) {
 function card(r) {
   const S = X.sig[r.id], w = when(r), el = document.createElement('div');
   el.className = 'det';
-  el.innerHTML = `<p>${esc(r.what)}. ${esc(r.hold)}.</p>${note(r)}<div class="g4"><div><small>Эффект сейчас</small><b>${c(r.eff)} из ${c(r.ref)} центов</b><span>со $100 за ${esc(r.unit)}, до издержек</span></div>`
+  el.innerHTML = `<p>${esc(r.what)}. ${esc(r.hold)}.</p>${note(r)}<div class="g4"><div><small>Эффект сейчас</small><b>${c(r.eff)} из ${c(r.ref)} центов</b><span>со $100 за ${r.unit === 'сделка' ? 'сделку' : esc(r.unit)}, до издержек</span></div>`
     + `<div><small>Издержки</small><b>${r.cost == null ? 'не измерены' : c(r.cost) + ' центов'}</b><span>${r.cost == null ? 'ждём настоящих котировок' : r.cost_src === 'замер' ? 'по настоящим ценам' : 'пока расчёт, не замер'}</span></div>`
     + `<div><small>Деньги при этой силе</small><b>${r.usd[0] == null ? '—' : usd(r.usd[0]) + ' в год'}</b><span>${r.usd[0] == null ? '' : 'от ' + usd(r.usd[1]) + ' до ' + usd(r.usd[2]) + ' на счёт $100 тыс.; за год вышло ' + usd(r.usd12)}</span></div>`
     + `<div><small>Когда ждать вывода</small><b>${w[0]}</b><span>${w[1]}</span></div></div>`
@@ -127,6 +128,11 @@ function toggle(b) {
   history.replaceState(null, '', '#r-' + b.dataset.id);
 }
 
+/* адрес с #r-правило открывает карточку, с #раздел — прокручивает к нему */
+function jump() {
+  if (/^#r-[a-z0-9_]+$/.test(location.hash)) { const b = $(location.hash + '>button'); if (b) { if (b.getAttribute('aria-expanded') !== 'true') toggle(b); b.scrollIntoView(); } } else if (location.hash.length > 1) { const e = document.getElementById(location.hash.slice(1)); if (e) e.scrollIntoView(); }
+}
+
 function render() {
   P = X.panel; D = X.diary || {};
   const a = $('#asof'), late = X.stale || (Date.now() - Date.parse(X.at)) / 36e5 > 30 + 24 * ([0, 1].includes(new Date().getDay()) ? 2 : 0);
@@ -138,8 +144,7 @@ function render() {
   $('#ft').innerHTML = `100 % — средняя сила правила с 2015 года до 14 августа 2026-го. Состояние пересматривается по пятницам. Из двух десятков правил одно ложное сообщение в год — норма. Версия правил ${esc(P.version)}, отпечаток ${esc(P.code)}. Подробности — в <a href="guide.html">руководстве</a>.`;
   $('#body').hidden = false;
   document.querySelectorAll('.row>button').forEach(b => b.onclick = () => toggle(b));
-  if (/^#r-[a-z0-9_]+$/.test(location.hash)) { const b = $(location.hash + '>button'); if (b) { toggle(b); b.scrollIntoView(); } }
-  else if (location.hash.length > 1) { const e = document.getElementById(location.hash.slice(1)); if (e) e.scrollIntoView(); }
+  jump();
 }
 
 async function load(n = 0) {
@@ -154,5 +159,6 @@ async function load(n = 0) {
 }
 const T = $('#theme'), tt = () => { T.textContent = document.documentElement.dataset.theme === 'dark' ? 'Светлая' : 'Тёмная'; };
 tt(); T.onclick = () => { window.t853.toggle(); tt(); };
+addEventListener('hashchange', () => { if (P) jump(); });
 addEventListener('resize', () => { const e = $('.det'); if (e) e.draw(); });
 if (document.getElementById('hero') && document.getElementById('body')) load();
