@@ -84,6 +84,7 @@ def universe(store_days=10):
     D = Store(STORE, groups=()).days; S = Store(STORE, str(D[-store_days]), fields={g: ('C',) for g in ('stk', 'fnd', 'prf')}, trim=False); s = []
     for g in ('stk', 'fnd', 'prf'):
         s += [t for t, k in zip(S.g[g].t, np.isfinite(S.g[g].C).any(0)) if k]
+    new = str(now().date() - dt.timedelta(30)); s += [t for t, f in zip(S.g['stk'].t, S.g['stk'].A['first']) if str(f)[:10] >= new]        # только что дописанные: цены у них ещё нет
     al = load(STATE / 'alias.json', {}); s = [al.get(t, t) for t in s] + ['X' + t + 'X' for t, k in zip(S.g['fnd'].t, S.g['fnd'].A['kind']) if k == 'cef' and len(t) <= 4]
     return sorted({symbol(t) for t in s} | {'^VIX', '^VIX3M', '^GSPC', '^SP500TR'})
 
