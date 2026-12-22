@@ -1,0 +1,10 @@
+[Unit]
+Description=Сила стратегий 853 · поздние входы и дневник
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 22:40:00 America/New_York
+AccuracySec=1min
+Unit=strategy853@night.service
+
+[Install]
+WantedBy=timers.target

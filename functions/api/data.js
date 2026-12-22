@@ -10,7 +10,7 @@ export async function onRequest(ctx) {
   const key = new Request(new URL('/__last-good/data.json', request.url).toString());
   let text = null, from = 'github', why = '';
   try {
-    const r = await fetch(`${SRC}?m=${Math.floor(Date.now() / 60000)}`, { headers: { 'user-agent': 'tzi-853-edge/1.0' }, cf: { cacheTtl: 60 }, signal: AbortSignal.timeout(TIMEOUT) });
+    const r = await fetch(`${SRC}?m=${Math.floor(Date.now() / 60000)}`, { headers: { 'user-agent': 'tzi-853-edge/1.0' }, cf: { cacheEverything: true, cacheTtlByStatus: { '200-299': 60, '300-599': 0 } }, signal: AbortSignal.timeout(TIMEOUT) });
     if (r.ok) text = await r.text(); else why = `http ${r.status}`;
   } catch (e) { why = String(e && e.name || e).slice(0, 60); }
   let at = published(text);

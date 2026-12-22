@@ -1,0 +1,232 @@
+"""Недневные входы расчёта: store/ext/*. Везде только дописывание: прошлые строки не меняются.
+Удача входа запоминается днём, до которого он полон (inputs.json); по нему страница помечает отставшие правила."""
+import csv, gzip, io, json, re, urllib.error, urllib.request
+from common import *
+import numpy as np
+import ext as xt
+from yahoo import YahooError, symbol
+
+UA = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) tzi-853/1.0', 'Accept': '*/*'}
+
+
+def get(u, timeout=40, tries=2):
+    for a in range(tries):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=timeout).read()
+        except urllib.error.HTTPError:
+            raise
+        except OSError:
+            if a == tries - 1:
+                raise
+
+
+def rows(name):
+    p = EXT / name; f = gzip.open(p, 'rt') if name.endswith('.gz') else open(p)
+    with f:
+        return list(csv.DictReader(f))
+
+
+def append(name, new, key):
+    """дописать строки, которых ещё нет (по столбцам key), и пересобрать .npz рядом, если он есть"""
+    if not new:
+        return 0
+    old = rows(name); cols = list(old[0]); have = {tuple(r[k] for k in key) for r in old}; add = [r for r in new if tuple(str(r[k]) for k in key) not in have]
+    if not add:
+        return 0
+    b = io.StringIO(); w = csv.DictWriter(b, cols, restval='', extrasaction='ignore', lineterminator='\n'); w.writeheader(); w.writerows(old); w.writerows(add); t = b.getvalue().encode()
+    write(EXT / name, gzip.compress(t, 6) if name.endswith('.gz') else t)
+    if (EXT / name).with_name(name.split('.')[0] + '.npz').exists():
+        (EXT / name).with_name(name.split('.')[0] + '.npz').unlink(); xt.pack(EXT / name)
+    return len(add)
+
+
+# ---------- индексы Cboe, полная доходность S&P, вексель
+def series(y, day):
+    """series.npz: VIX, VIX3M, WPUT, PUT и прочие — cdn.cboe.com; S&P с дивидендами — Yahoo; трёхмесячная ставка — казначейство"""
+    p = EXT / 'series.npz'; Z = dict(np.load(p)); num = lambda d: int(np.datetime64(d).astype('datetime64[D]').astype(int)); got = {}
+
+    def add(n, pairs):
+        last = Z[n + '_d'][-1]; new = sorted((num(d), v) for d, v in pairs if num(d) > last and num(d) <= num(day) and np.isfinite(v))
+        if new:
+            Z[n + '_d'] = np.r_[Z[n + '_d'], [a for a, _ in new]]; Z[n] = np.r_[Z[n], [b for _, b in new]]
+        got[n] = str(np.datetime64(int(Z[n + '_d'][-1]), 'D'))
+    for n in ('VIX', 'VIX3M', 'WPUT', 'PUT', 'BXM', 'CNDR', 'BFLY', 'PPUT', 'VIX9D'):
+        try:
+            t = get(f'https://cdn.cboe.com/api/global/us_indices/daily_prices/{n}_History.csv').decode().strip().splitlines()[-15:]
+            add(n, [('{2}-{0}-{1}'.format(*r[0].split('/')), float(r[-1])) for r in (x.split(',') for x in t) if r[0].count('/') == 2])
+        except (OSError, ValueError) as e:
+            log(f'Cboe {n}:', repr(e)[:120])
+    for n, s in (('SPXTR', '^SP500TR'), ('SPX', '^GSPC')):
+        try:
+            _, b, _, _ = y.chart(s, rng='1mo'); add(n, [(str(day_of(q[0])), q[4]) for q in b if close_time(day_of(q[0])) <= now()])
+        except (YahooError, KeyError, ValueError) as e:
+            log(f'Yahoo {s}:', repr(e)[:120])
+    try:
+        yr = dt.date.fromisoformat(str(day)).year; T = []
+        for q in {yr, (dt.date.fromisoformat(str(day)) - dt.timedelta(12)).year}:
+            r = list(csv.DictReader(io.StringIO(get(f'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/{q}/all?type=daily_treasury_yield_curve&field_tdr_date_value={q}&_format=csv').decode())))
+            T += [('{2}-{0}-{1}'.format(*x['Date'].split('/')), float(x['3 Mo'])) for x in r if x.get('3 Mo')]
+        add('DGS3MO', T)
+    except (OSError, ValueError, KeyError) as e:
+        log('казначейство:', repr(e)[:120])
+    b = io.BytesIO(); np.savez_compressed(b, **Z); write(p, b.getvalue()); log('ряды:', got)
+    if all(n in got for n in ('VIX', 'VIX3M', 'WPUT', 'PUT', 'SPXTR')):
+        seen('cboe', min(got[n] for n in ('VIX', 'VIX3M', 'WPUT', 'PUT', 'SPXTR')))
+    return got
+
+
+def vx(day):
+    """расчётные цены трёх ближних фьючерсов VIX, файл на контракт"""
+    a = dt.date.fromisoformat(str(day)); new, y, m = [], a.year, a.month
+
+    def expiry(y, m):
+        t = cal.third_friday(*((y + 1, 1) if m == 12 else (y, m + 1))) - dt.timedelta(30); return t if cal.is_open(t) else cal.shift(t, -1)
+    old = {(r['contract'], r['date']) for r in rows('vx.csv')}; n = 0
+    while n < 3:
+        e = expiry(y, m)
+        if e >= a:
+            n += 1
+            try:
+                t = csv.DictReader(io.StringIO(get(f'https://cdn.cboe.com/data/us/futures/market_statistics/historical_data/VX/VX_{e}.csv').decode()))
+                new += [dict(contract=f'{y}-{m:02d}', date=r['Trade Date'], settle=float(r['Settle'])) for r in t if str(a - dt.timedelta(40)) <= r['Trade Date'] <= str(day) and float(r['Settle'] or 0) > 5 and (f'{y}-{m:02d}', r['Trade Date']) not in old]
+            except (OSError, ValueError, KeyError) as e_:
+                log(f'фьючерс VIX {e}:', repr(e_)[:120])
+        y, m = (y, m + 1) if m < 12 else (y + 1, 1)
+    k = append('vx.csv', sorted(new, key=lambda r: (r['date'], r['contract'])), ('contract', 'date')); last = rows('vx.csv')[-1]['date']; seen('vx', last); log(f'фьючерсы VIX: +{k}, до {last}')
+
+
+# ---------- вечер крипто-фондов
+def eve(y, day):
+    """часовые бары IBIT, FBTC, ETHA с вечерними торгами: последние пять дней"""
+    new = []
+    for t in ('IBIT', 'FBTC', 'ETHA'):
+        try:
+            _, b, _, _ = y.chart(t, interval='60m', rng='5d', prepost=True)
+        except (YahooError, KeyError) as e:
+            log(f'час {t}:', repr(e)[:120]); continue
+        D = {}
+        for q in b:
+            z = dt.datetime.fromtimestamp(q[0], NY); D.setdefault(str(z.date()), {})[f'{z:%H:%M}'] = q
+        for d, q in sorted(D.items()):
+            if d <= str(day) and all(k in q for k in ('09:30', '14:30', '15:30', '16:00', '17:00')) and now() >= dt.datetime.fromisoformat(d + 'T18:05').replace(tzinfo=NY):
+                new.append(dict(ticker=t, date=d, o=q['09:30'][1], p1530=q['14:30'][4], c=q['15:30'][4], e0=q['16:00'][1], x18=q['17:00'][4]))
+    k = append('eve.csv', new, ('ticker', 'date')); d = max((r['date'] for r in new if r['ticker'] == 'IBIT'), default=None)
+    if d:
+        seen('eve', d)
+    log(f'вечер фондов: +{k}, до {d}')
+
+
+# ---------- первый час малых бумаг: только там, где дневной минимум дошёл до цены заявки правила
+def hour(y, S, c, day, limit=250):
+    """S, c — хранилище и общие ряды; берём бумаги, чей минимум дня не выше лимита правила с запасом 1 %: на прочих сделки быть не может"""
+    t = S.T - 1; k = c.k
+    if str(S.days[t]) != str(day):
+        return
+    A, V, P, L = [np.asarray(x, float) for x in (c.ADV[t - 1], c.VOL[t - 1], k.P[t], k.L[t])]
+    with np.errstate(all='ignore'):
+        u = np.flatnonzero((A >= 3e5) & (A < 1.5e7) & (P >= 5) & (V > .004) & (V < .06) & (L <= P * (1 - 2 * V) * 1.01))
+    u = u[np.argsort(-A[u])]; new, bad = [], 0
+    for j in u[:limit]:
+        try:
+            _, b, _, sp = y.chart(symbol(k.t[j]), interval='60m', rng='1d')
+        except (YahooError, KeyError, IndexError, TypeError):
+            bad += 1; continue
+        B = [q for q in b if str(day_of(q[0])) == str(day)]; f = next((q for q in B if dt.datetime.fromtimestamp(q[0], NY).strftime('%H:%M') == '09:30'), None); r = [q for q in B if q is not f]
+        if not f or None in f[1:6] or sp:
+            continue
+        new.append(dict(ticker=k.t[j], date=str(day), o=round(f[1], 4), h1=round(f[2], 4), l1=round(f[3], 4), c1=round(f[4], 4), v1=round(f[5] * f[4]), l2=round(min((q[3] for q in r if q[3]), default=f[3]), 4), h2=round(max((q[2] for q in r if q[2]), default=f[2]), 4)))
+    n = append('hour.csv.gz', new, ('ticker', 'date')); log(f'первый час: подошли {len(u)}, получили {len(new)}, сбоев {bad}, +{n}')
+    if len(u) and bad > .2 * min(len(u), limit):
+        raise Alarm(f'часовые бары: {bad} сбоев из {min(len(u), limit)}')
+    seen('hour', day)
+
+
+# ---------- покупки инсайдеров: открытые данные панели 840
+SITE840 = 'https://ml371kl.github.io/temp-zero-inode-840/data/'
+KEEP840 = {None, 'planned', 'fund', 'sync', 'late', 'routine', 'regular'}      # прочие отметки отсева — не обыкновенная покупка на рынке: таких в таблице исследования нет
+ENT = re.compile(r'\b(l\.?p\.?|llc|l\.l\.c|inc|corp|fund|partners|capital|trust|ltd|management|holdings|group|company|co|bank|advisors|foundation|n\.?a\.?|plc|s\.?a\.?|gmbh|investments?|associates|ventures)\b', re.I)
+
+
+def ins_rows(feed, taken, prev, days, assets, bad=()):
+    """покупки ленты 840 → строки таблицы ins.csv. taken — {день: бумаги, которые берёт бот}; prev — {бумага: день прошлой покупки}; days — торговые дни; assets — справочник акций; bad — бумаги, которые бот 840 не торгует (по прошлым годам: товарищества и иностранные эмитенты)"""
+    ix = {t: i for i, t in enumerate(assets['t'])}; G = {}; prev = dict(prev)
+    for x in feed:
+        t = x['t'].replace('-', '.')
+        if x['drop'] in KEEP840 and t in ix and x['sh'] and x['px'] and x['val']:
+            f = x['fdate']; i = int(np.searchsorted(days, np.datetime64(f), side='right')) - 1; G.setdefault((str(days[i]), t), []).append(x)
+    o = []
+    for (d, t), v in sorted(G.items()):
+        R = {x['role'] for x in v}; n = np.searchsorted(days, np.datetime64(d)); s = n - np.searchsorted(days, np.datetime64(prev[t])) if t in prev else ''; prev[t] = d; down = [min((x['sh'] / (x['own'] - x['sh'])) if x['own'] - x['sh'] >= 1 else 10., 10.) for x in v if x.get('own') and x['own'] >= x['sh']]
+        o.append(dict(ticker=t, date=d, pred='NaN', taken=int(t in taken.get(d, ())), bad=int(t in bad or bool(re.search(r'\bL\.?P\.?$', assets['name'][ix[t]]))), nb=len({x['who'] for x in v}), bv=round(sum(x['val'] for x in v), 2), bsh=sum(x['sh'] for x in v),
+                      down_max=round(max(down), 6) if down else '', lag_min=min((dt.date.fromisoformat(x['fdate']) - dt.date.fromisoformat(x['tdate'])).days for x in v), ceo=int('C' in R), cfo=int('F' in R), off=int(bool(R & {'C', 'F', 'O'})), dir=int(bool(R & {'C', 'D'})), ten=int(bool(R & {'T', 'X'})),
+                      entity_any=int(any(ENT.search(x['who'] or '') for x in v)), plan_all=int(all(x['b5'] for x in v)), ns=0, since=s, smh_min=0, nb21=1, mn_main=''))
+    return o
+
+
+def insiders(day):
+    """подачи торгового дня day: в таблицу — один раз, когда лента 840 уже собрана после этого дня. Возвращает, есть ли день"""
+    from store import Store
+    have = rows('ins.csv'); last = have[-1]['date']
+    if last >= str(day):
+        return True
+    q = json.loads(get(SITE840 + 'feed.json', 90)); m = json.loads(get(SITE840 + 'morning.json'))
+    if max((x['fdate'] for x in q), default='') < str(day) or m['coverage'].get('status') != 'complete' or m['pricesAsOf'] < str(day) and m['listFor'] < str(day):
+        log(f'лента 840 ещё не дошла до {day}'); return False
+    D = np.array(cal.days(dt.date(2024, 1, 2), dt.date.fromisoformat(str(day))), 'datetime64[D]'); al = {symbol(v): k for k, v in load(STATE / 'alias.json', {}).items()}
+    for x in q:
+        x['t'] = al.get(x['t'], x['t'])
+    taken = {z['date']: [r['t'].replace('-', '.') for r in z['rows'] if r['main']][:3] for z in m['days']}      # бот берёт первые три строки основного списка; точных тикеров его сделок в открытых данных нет
+    prev = {r['ticker']: r['date'] for r in have if r['date'] >= '2024-01-02'}; A = load(STORE / 'assets.json')['stk']; bad = {r['ticker'] for r in have if r['bad'] == '1' and r['date'] >= '2024'}; new = [r for r in ins_rows([x for x in q if last < x['fdate'] <= str(day)], taken, prev, D, A, bad) if last < r['date'] <= str(day)]
+    k = append('ins.csv', new, ('ticker', 'date')); seen('ins', day); log(f'покупки инсайдеров: +{k}, до {day}'); return True
+
+
+# ---------- выплаты и отчёты: из ежедневных снимков
+def divs(R, day):
+    """крупные выплаты с экс-датой day: доля вчерашней цены. Объявленные вперёд — в divs_next.json, это список дневника"""
+    import collect as co
+    A = {symbol(t): t for t in load(STORE / 'assets.json')['stk']['t']}; new = []
+    for q in R:
+        if q.get('quoteType') != 'EQUITY' or q['symbol'] not in A or not q.get('regularMarketPreviousClose'):
+            continue
+        d, _ = co.actions(q, dt.date.fromisoformat(str(day))); f = d / (q['regularMarketPreviousClose'] + d)
+        if f > .02:
+            new.append(dict(ticker=A[q['symbol']], date=str(day), frac=round(f, 5)))
+    k = append('divs.csv', sorted(new, key=lambda r: r['ticker']), ('ticker', 'date')); seen('divs', day)
+    dump(STATE / 'divs_next.json', [[A[t], d, round(f, 5)] for t, d, f in co.upcoming([q for q in R if q.get('quoteType') == 'EQUITY']) if t in A and f > .02 and d > str(day)]); log(f'выплаты: +{k}')
+
+
+def reaction(ts):
+    """время отчёта → (день реакции, 1 — отчёт после закрытия, 0 — до открытия или днём)"""
+    z = dt.datetime.fromtimestamp(ts, NY); d = z.date()
+    if z.hour >= 16 or not cal.is_open(d):
+        return (cal.nxt(d) if z.hour >= 16 or not cal.is_open(d) else d), 1
+    return d, 0
+
+
+def earn(day):
+    """отчёты с днём реакции day: по времени отчёта, которое Yahoo называл до самого отчёта"""
+    A = {symbol(t): t for t in load(STORE / 'assets.json')['stk']['t']}; new = []; prev = {}
+    for r in rows('earn.csv')[-40000:]:
+        prev[r['ticker']] = r['date']
+    for s, h in load(STATE / 'sched.json', {}).items():
+        for ts, said in h:
+            if s not in A:
+                continue
+            d, a = reaction(ts)
+            if str(d) == str(day) and said <= str(day) and (s not in A or not prev.get(A[s]) or (d - dt.date.fromisoformat(prev[A[s]])).days >= 25):
+                new.append(dict(ticker=A[s], date=str(d), h=a, p=1)); break
+    k = append('earn.csv', sorted(new, key=lambda r: r['ticker']), ('ticker', 'date')); seen('earn', day); log(f'отчёты: +{k}')
+
+
+# ---------- ставки займа IBKR: копим впрок, правилам пока не нужны
+def borrow(day):
+    import ftplib
+    b = io.BytesIO(); f = ftplib.FTP('ftp2.interactivebrokers.com', timeout=40)
+    try:
+        f.login('shortstock', ''); f.retrbinary('RETR usa.txt', b.write)
+    finally:
+        f.close()
+    t = b.getvalue()
+    if t.count(b'\n') < 5000:
+        raise ValueError(f'куцый файл ставок: {len(t)} байт')
+    write(STATE / f'borrow/{day}.txt.gz', gzip.compress(t, 9)); log(f'ставки займа: {t.count(10)} строк, {len(t) // 1024} КБ')

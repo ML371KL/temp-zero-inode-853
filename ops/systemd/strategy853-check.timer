@@ -1,0 +1,10 @@
+[Unit]
+Description=Сила стратегий 853 · сверка вчерашнего дня
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:30:00 America/New_York
+AccuracySec=30s
+Unit=strategy853@check.service
+
+[Install]
+WantedBy=timers.target

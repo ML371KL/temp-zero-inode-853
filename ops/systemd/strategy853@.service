@@ -1,0 +1,49 @@
+[Unit]
+Description=Сила стратегий 853 · %i
+Documentation=https://github.com/ML371KL/temp-zero-inode-853/blob/main/ops/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=strategy853
+Group=strategy853
+WorkingDirectory=/usr/local/lib/strategy853
+EnvironmentFile=/usr/local/etc/strategy853/env
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HOME=/var/lib/strategy853
+# Один поток: машина общая с ботами и панелями.
+Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+ExecStart=/usr/local/lib/strategy853/.venv/bin/python ops/run.py %i
+# Утренний прогон ждёт с 09:15 до 09:24, вечерний качает часовые бары: обычно 2–12 минут.
+TimeoutStartSec=2400
+SyslogIdentifier=strategy853
+
+StateDirectory=strategy853
+StateDirectoryMode=0750
+UMask=0027
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+NoNewPrivileges=yes
+InaccessiblePaths=-/srv
+# Только интернет: ни ботов, ни шлюзов IBKR на этой машине, ни частных сетей. Исключение — разрешение имён.
+IPAddressAllow=127.0.0.53/32
+IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+
+MemoryHigh=1300M
+MemoryMax=1500M
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=20
+CPUQuota=100%
+
+# Письма о смене состояния отправляет отдельный помощник: у расчёта ключа бота нет.
+ExecStopPost=-+/usr/bin/python3 /usr/local/lib/strategy853/ops/send.py
+# Мост тревог: приходят и «упал», и «снова проходит».
+ExecStopPost=-+/usr/local/sbin/dash-alert %n

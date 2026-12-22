@@ -1,0 +1,10 @@
+[Unit]
+Description=Сила стратегий 853 · файл дня, расчёт и страница
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 18:30:00 America/New_York
+AccuracySec=30s
+Unit=strategy853@close.service
+
+[Install]
+WantedBy=timers.target

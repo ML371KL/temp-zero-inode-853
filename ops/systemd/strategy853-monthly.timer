@@ -1,0 +1,10 @@
+[Unit]
+Description=Сила стратегий 853 · пересчёт 250 дней против дневника
+
+[Timer]
+OnCalendar=Sun *-*-1..7 11:00:00 America/New_York
+AccuracySec=1min
+Unit=strategy853@monthly.service
+
+[Install]
+WantedBy=timers.target

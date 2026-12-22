@@ -1,0 +1,11 @@
+[Unit]
+Description=Сила стратегий 853 · снимок за 20 минут до закрытия, записи
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 15:40:00 America/New_York
+OnCalendar=Mon..Fri *-*-* 12:40:00 America/New_York
+AccuracySec=1s
+Unit=strategy853@closing.service
+
+[Install]
+WantedBy=timers.target

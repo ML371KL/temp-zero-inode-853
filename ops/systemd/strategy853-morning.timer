@@ -1,0 +1,10 @@
+[Unit]
+Description=Сила стратегий 853 · снимки 09:15 и 09:24 по Нью-Йорку, записи до открытия
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:15:00 America/New_York
+AccuracySec=1s
+Unit=strategy853@morning.service
+
+[Install]
+WantedBy=timers.target

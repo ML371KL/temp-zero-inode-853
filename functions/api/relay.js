@@ -1,5 +1,5 @@
 /* POST /api/relay — посредник к котировкам Yahoo для сборщика этой панели. Без секрета (заголовок x-relay-key) не отвечает.
-   Умеет ровно три вещи: выдать пропуск (crumb), котировки пачкой до 400 бумаг, ряд одной бумаги. Чужой адрес запросить нельзя: он собирается здесь. */
+   Умеет ровно четыре вещи: выдать пропуск (crumb), котировки пачкой до 400 бумаг, ряд и описание одной бумаги. Чужой адрес запросить нельзя: он собирается здесь. */
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const SYM = /^[\^A-Z0-9][A-Z0-9.=^-]{0,14}$/;
 const INTERVAL = new Set(['1d', '60m', '30m', '1m']), RANGE = new Set(['1d', '5d', '1mo', '3mo', '6mo', '1y', '2y']);
@@ -20,10 +20,12 @@ export async function onRequest({ request, env }) {
     return new Response(JSON.stringify({ crumb, cookie }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
   }
   let u, cookie = '';
-  if (b.op === 'quotes') {
-    if (!Array.isArray(b.symbols) || !b.symbols.length || b.symbols.length > 400 || !b.symbols.every(s => typeof s === 'string' && SYM.test(s))) return no(400, 'symbols');
+  if (b.op === 'quotes' || b.op === 'profile') {
+    if (b.op === 'quotes' ? !Array.isArray(b.symbols) || !b.symbols.length || b.symbols.length > 400 || !b.symbols.every(s => typeof s === 'string' && SYM.test(s)) : typeof b.symbol !== 'string' || !SYM.test(b.symbol)) return no(400, 'symbols');
     if (typeof b.crumb !== 'string' || b.crumb.length > 64 || typeof b.cookie !== 'string' || b.cookie.length > 2000 || /[\r\n]/.test(b.cookie)) return no(400, 'pass');
-    u = `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(b.symbols.join(','))}&crumb=${encodeURIComponent(b.crumb)}`; cookie = b.cookie;
+    u = b.op === 'quotes' ? `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(b.symbols.join(','))}&crumb=${encodeURIComponent(b.crumb)}`
+      : `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(b.symbol)}?modules=assetProfile&crumb=${encodeURIComponent(b.crumb)}`;
+    cookie = b.cookie;
   } else if (b.op === 'chart') {
     if (typeof b.symbol !== 'string' || !SYM.test(b.symbol) || !INTERVAL.has(b.interval) || !RANGE.has(b.range)) return no(400, 'chart');
     u = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(b.symbol)}?range=${b.range}&interval=${b.interval}&events=div%2Csplit${b.prepost ? '&includePrePost=true' : ''}`;
