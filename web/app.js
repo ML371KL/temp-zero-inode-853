@@ -66,7 +66,7 @@ function calc() {
 function facts() {
   const B = by('best'), ch = P.changes[0], nx = P.rules.filter(r => r.grp === 'best' && r.next[0] && !/кажд/.test(r.next[2])).sort((a, b) => a.next[0] < b.next[0] ? -1 : 1)[0];
   const E = B.filter(r => r.eta_gone && r.eta_gone[0]).map(r => r.eta_gone[0]).sort((a, b) => a - b), R = X.ref;
-  $('#facts').innerHTML = `<div><small>Последняя перемена</small><b>${ch ? d(ch[0], 0) : '—'}</b><span>${ch ? esc(ch[2]) + ': ' + stn(ch[3]) + ' → ' + stn(ch[4]) + (ch[5] ? ', ' + esc(ch[5]) : '') : 'за четыре месяца перемен не было'}</span></div>`
+  $('#facts').innerHTML = `<div><small>Последняя перемена</small><b>${ch ? d(ch[0], 0) : '—'}</b><span>${ch ? esc(ch[2]) + ': ' + stn(ch[3]) + ' → ' + stn(ch[4]) + (ch[5] ? ' — последние за ' + d(ch[5]) : '') : 'за четыре месяца перемен не было'}</span></div>`
     + (nx ? `<div><small>Ближайшее окно</small><b>${d(nx.next[0], 0)} — ${d(nx.next[1], 0)}</b><span>${esc(nx.name)}: ${esc(nx.next[2])}</span></div>` : '<div><small>Ближайшее окно</small><b>—</b><span></span></div>')
     + `<div><small>Если сигнал пропадёт</small><b>${E.length ? `Узнаем через ${E[0]}–${E[E.length - 1]} мес.` : 'Срок не посчитан'}</b><span>Быстрее нельзя: дневной шум больше самого эффекта</span></div>`
     + (R ? `<div><small>Для сравнения — бот 840</small><b>${min(R.s)} % обычного</b><span>разброс ${min(R.lo)}–${R.hi} %, «${esc(R.word)}» по его панели</span></div>` : '<div><small>Для сравнения — бот 840</small><b>—</b><span>его панель сейчас не ответила</span></div>');
@@ -151,7 +151,7 @@ function render() {
   hero(); facts(); diary();
   $('#best').innerHTML = AXIS + by('best').map(row).join('') + '<div class="key"><span><em class="k3"></em>сила сейчас</span><span><em class="k1"></em>где она с вероятностью 80 %</span><span><em class="k2"></em>левее — издержки съедают доход</span>' + calc() + '</div>';
   $('#w').innerHTML = AXIS + by('wait').map(row).join(''); $('#gn').innerHTML = AXIS + by('gone').map(row).join('');
-  $('#lg').innerHTML = P.changes.map(q => `<li><time datetime="${q[0]}">${d(q[0])}</time><span><b>${esc(q[2])}</b>: ${stn(q[3])} → ${stn(q[4])}${q[5] ? ', ' + esc(q[5]) : ''}</span></li>`).join('') || '<li>Перемен не было</li>';
+  $('#lg').innerHTML = P.changes.map(q => `<li><time datetime="${q[0]}">${d(q[0])}</time><span><b>${esc(q[2])}</b>: ${stn(q[3])} → ${stn(q[4])}${q[5] ? ' — последние за ' + d(q[5]) : ''}</span></li>`).join('') || '<li>Перемен не было</li>';
   $('#ft').innerHTML = `100 % — средняя сила правила с 2015 года до 14 августа 2026-го. Состояние пересматривается по пятницам. Из двух десятков правил одно ложное сообщение в год — норма. Версия правил ${esc(P.version)}, отпечаток ${esc(P.code)}. Подробности — в <a href="guide.html">руководстве</a>.`;
   $('#body').hidden = false;
   document.querySelectorAll('.row>button').forEach(b => b.onclick = () => toggle(b));

@@ -71,7 +71,7 @@ def no_data(P, sig=None):
     for r in P['rules']:
         if r['id'] not in dead or r['state'] == 'мало':
             continue
-        d = str(cal.shift(dt.date.fromisoformat(late[r['id']]), DEAD_DAYS)); P['changes'] = sorted([c for c in P['changes'] if c[1] != r['id'] or c[0] < d] + [[d, r['id'], r['name'], r['state'], 'мало', 'нет новых данных']], reverse=True)
+        d = str(cal.shift(dt.date.fromisoformat(late[r['id']]), DEAD_DAYS)); P['changes'] = sorted([c for c in P['changes'] if c[1] != r['id'] or c[0] < d] + [[d, r['id'], r['name'], r['state'], 'мало', late[r['id']]]], reverse=True)
         if sig:
             sig[r['id']]['states'] = [x for x in sig[r['id']]['states'] if x[0] < d] + [[d, 'мало']]
         r.update(prev=r['state'], state='мало', since=d)

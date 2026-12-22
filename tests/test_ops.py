@@ -163,7 +163,7 @@ class Words(unittest.TestCase):
     def test_page_json(self):
         (STATE / 'inputs.json').unlink(missing_ok=True); seen('forms', '2026-11-03'); seen('vx', '2026-11-10'); seen('eve', '2026-12-21'); o = publish.build(with_ref=False); self.assertEqual(set(o['late']), {'s1a', 'vix'}); self.assertEqual(set(o['nodata']), {'s1a', 'vix'}); self.assertIn('s1a', o['notes']); self.assertEqual({r['state'] for r in o['panel']['rules'] if r['id'] in o['nodata']}, {'мало'}); r = next(r for r in load(OUT / 'panel.json')['rules'] if r['id'] == 's1a')
         if r['state'] != 'мало':
-            self.assertEqual(next(c for c in o['panel']['changes'] if c[1] == 's1a'), ['2026-12-02', 's1a', r['name'], r['state'], 'мало', 'нет новых данных']); self.assertEqual(o['sig']['s1a']['states'][-1], ['2026-12-02', 'мало'])
+            self.assertEqual(next(c for c in o['panel']['changes'] if c[1] == 's1a'), ['2026-12-02', 's1a', r['name'], r['state'], 'мало', '2026-11-03']); self.assertEqual(o['sig']['s1a']['states'][-1], ['2026-12-02', 'мало'])
         self.assertEqual(set(o['sig']), set(ru.IDS)); json.dumps(o, allow_nan=False); self.assertFalse(o['stale'])
 
 
