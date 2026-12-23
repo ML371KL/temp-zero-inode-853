@@ -7,7 +7,7 @@ import numpy as np
 import fake_store
 import common
 from common import *
-import build, ext as xt, feed, ingest, inputs, lists, quiet, run
+import build, ext as xt, feed, ingest, inputs, lists, quiet, rebuild, run
 from ctx import Ctx
 from store import Store
 from yahoo import YahooError
@@ -127,12 +127,55 @@ class Lost(Case):
         D, L, full = quotes(DAY), quotes(LAST), {f.name: f.read_text() for f in (OUT / 'obs').glob('*.csv')}; o = STATE / 'gap'; shutil.rmtree(o, ignore_errors=True); shutil.copytree(OUT, o)
         for f in (o / 'obs').glob('*.csv'):
             f.write_text('\n'.join(x for x in f.read_text().split('\n') if x[:10] < str(DAY) or x[:4] == 'date') + '\n')
-        [seen(k, LAST) for k in ('cboe', 'eve', 'vx', 'ins', 'hour')]; self.drop(*DAYS2); self.assertTrue(ingest.day_file(L, LAST)); self.assertTrue(any('пропущено дней: 1 (2026-12-18)' in w for w in WARN)); self.assertEqual(holes(), [DAY]); P = self.calc(o); self.assertEqual(P['asof'], str(LAST)); self.assertEqual({k: self.obs(o, k)[-1][:10] for k in ('peers', 'adr', 'funds', 'cef')}, {k: max(x[:10] for x in full[f'{k}.csv'].split('\n')[1:] if '2' <= x[:10] < str(DAY)) for k in ('peers', 'adr', 'funds', 'cef')})      # день после дыры ждёт: отбор шёл бы по позавчерашним ценам
+        [seen(k, LAST) for k in ('cboe', 'eve', 'vx', 'ins', 'hour', 'open')]; self.drop(*DAYS2); self.assertTrue(ingest.day_file(L, LAST)); self.assertTrue(any('пропущено дней: 1 (2026-12-18)' in w for w in WARN)); self.assertEqual(holes(), [DAY]); P = self.calc(o); self.assertEqual(P['asof'], str(LAST)); self.assertEqual({k: self.obs(o, k)[-1][:10] for k in ('peers', 'adr', 'funds', 'cef')}, {k: max(x[:10] for x in full[f'{k}.csv'].split('\n')[1:] if '2' <= x[:10] < str(DAY)) for k in ('peers', 'adr', 'funds', 'cef')})      # день после дыры ждёт: отбор шёл бы по позавчерашним ценам
         os.environ['S853_NOW'] = '2026-12-22T09:20'; self.assertTrue(lists.morning(dt.date(2026, 12, 22), [{**q, 'regularMarketTime': q['regularMarketTime'], 'preMarketTime': None} for q in L])); os.environ['S853_NOW'] = '2026-12-21T18:40'
         self.assertTrue(ingest.day_file(D, DAY)); self.assertEqual(holes(), []); self.calc(o)
         for f in full:
             if '.money' not in f:
                 self.assertEqual(sorted(self.obs(o, f[:-4])), sorted(x for x in full[f].split('\n')[1:] if x), f)      # догнали: те же дни и те же числа, что без потери
+
+    def test_day_without_net_asset_values(self):
+        """стоимость активов не пришла вовсе: наблюдение «дешёвых фондов» по ней не пишется; ряды её дали — записано то же, что без сбоя"""
+        o = STATE / 'nav'; shutil.rmtree(o, ignore_errors=True); shutil.copytree(OUT, o); W = [cal.shift(LAST, -k) for k in (3, 2, 1, 0)]; full = self.obs(o, 'cef'); true = dict(zip(W, Store(STORE, str(W[0]), trim=False).g['fnd'].N.copy())); keep = true[W[0]]; R = [[q for q in quotes(d) if q['quoteType'] != 'MUTUALFUND'] for d in W]; f = o / 'obs/cef.csv'; f.write_text('\n'.join(x for x in f.read_text().split('\n') if x[:10] < str(W[0]) or x[:4] == 'date') + '\n'); self.drop(*W); [seen(k, LAST) for k in ('cboe', 'eve', 'vx', 'ins', 'hour', 'open')]
+        for d, q in zip(W, R):
+            os.environ['S853_NOW'] = f'{d}T18:40'; ingest.day_file(q, d)
+        for d in W[1:]:
+            ingest.amend(d, lambda X, d=d: X.update(fnd_N=true[d]))
+        self.assertEqual(ingest.nav_holes(), [W[0]]); self.calc(o); self.assertNotIn(str(W[2]), {x[:10] for x in self.obs(o, 'cef')}); self.assertIn(str(W[3]), {x[:10] for x in self.obs(o, 'cef')}); A = load(STORE / 'assets.json')['fnd']['t']
+
+        class Y:
+            def chart(s, sym, **k):
+                return {}, [(int(dt.datetime.combine(W[0], dt.time(9, 30), NY).timestamp()), 1., 1., 1., float(keep[A.index(sym[1:-1])]), 0., 0.)], {}, {}
+        ingest.nav_charts(Y()); self.assertEqual(ingest.nav_holes(), []); np.testing.assert_allclose(np.load(STORE / f'live/{W[0]}.npz')['fnd_N'], keep, rtol=1e-6); self.calc(o); self.assertEqual([x for x in self.obs(o, 'cef') if x[:10] == str(W[2])], [x for x in full if x[:10] == str(W[2])])
+
+    def test_rebuild_from_charts(self):
+        """день, собранный из рядов по одной бумаге, равен потерянному; обрыв посередине — продолжаем с того же места; чужих данных за сегодня не берём"""
+        F = Store(STORE, '2026-12-01', trim=False); A = load(STORE / 'assets.json'); B = {}; at = lambda d: int(dt.datetime.combine(d.astype(object), dt.time(9, 30), NY).timestamp())
+        for g in F.g:
+            for j, t in enumerate(F.g[g].t):
+                B[t.replace('.', '-')] = [(at(d), *(float(F.g[g].X[k][i, j]) for k in 'OHLCV'), 0.) for i, d in enumerate(F.days)]
+                if g == 'fnd' and A['fnd']['kind'][j] == 'cef':
+                    B['X' + t + 'X'] = [(at(d), 1., 1., 1., float(F.g[g].N[i, j]), 0., 0.) for i, d in enumerate(F.days)]
+        full = {k: v[np.load(STORE / 'hist/2026.npz')['days'] == np.datetime64(DAY).astype(int)][0] for k, v in dict(np.load(STORE / 'hist/2026.npz')).items() if k != 'days'}; L = quotes(LAST); self.drop(*DAYS2)
+
+        class Rows:
+            bad, n, stop = 0, 0, 100
+
+            def chart(s, sym, rng=None, **k):
+                s.n += 1
+                if s.n > s.stop:
+                    raise feed.Shut('закрыто')
+                if sym not in B:
+                    raise YahooError('404')
+                return {}, B[sym], {}, {}
+        y = Rows(); ingest.day_file(L, LAST); self.assertFalse(rebuild.step(y)); self.assertFalse((STORE / f'live/{DAY}.npz').exists()); y.stop = 10 ** 6; y.n = 0; self.assertTrue(rebuild.step(y)); self.assertLess(y.n, len(B) + 100 - 90); x = np.load(STORE / f'live/{DAY}.npz')
+        for k in full:
+            np.testing.assert_allclose(x[k], full[k], rtol=1e-3 if k[-1] == 'V' else 2e-5, err_msg=k)
+        self.assertEqual(holes(), []); self.assertFalse(rebuild.step(y)); (STORE / f'live/{LAST}.npz').unlink(); self.assertEqual(holes(), [LAST]); self.assertFalse(rebuild.step(y))        # последний закрытый день дают котировки, а не ряды
+
+    def test_rebuild_undoes_later_split(self):
+        """ряд Yahoo пересчитан на сплит 3:1, случившийся позже дня, и не знает о выплате в цене закрытия"""
+        t = lambda d: int(dt.datetime(2026, 12, d, 9, 30, tzinfo=NY).timestamp()); r = rebuild.row(DAY, [(t(17), 10., 11., 9., 10., 300., 0.), (t(18), 9.5, 10., 9., 9.8, 600., 0.), (t(21), 9., 9., 9., 9., 1., 0.)], {DAY: .5}, {LAST: 3.}); self.assertEqual(r, [28.5, 30., 27., 29.4, 200, 28.5, 1.5]); self.assertIsNone(rebuild.row(DAY, [(t(17), 1., 1., 1., 1., 1., 0.)], {}, {}))
 
     def test_alarm_repeats_daily(self):
         """канал поломок различает причины без чисел: на другой день та же беда обязана звучать иначе"""
