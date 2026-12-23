@@ -150,11 +150,12 @@ def publish():
 
 
 def page(n=16):
-    """строки дневника для страницы: последние записи без списков бумаг"""
+    """строки дневника для страницы: последние записи без списков бумаг. Счёт — только по нынешней версии правил: новая версия начинает его заново"""
     import publish as pb
     d = book(); R = [(p, o) for p, o in records(d) if o['items']]; st = stamped(d, R); Z = load(STATE / 'missed.json', {}); rows = []
     order = [r[0] for r in ru.R]
     for p, o in sorted(R, key=lambda z: (z[1]['entry'], -order.index(z[1]['rule'])), reverse=True)[:n]:
         t, v = st[p]; r = load(p.with_name(p.stem + '.result.json')); w = {'ok': 'до срока', 'late': 'с опозданием', 'unstamped': 'без отметки'}[v]
         rows.append(dict(name=NAME[o['rule']], entry=o['entry'], exit=o['exit'], stamp=(f'{t.astimezone(MSK):%d.%m %H:%M} МСК, ' if t else '') + w, x=None if not r or r['x'] is None else round(r['x'] * 100, 2), note='сделок не вышло' if r and r['x'] is None else None))
-    return dict(rows=rows, count=dict(all=len(R), ok=sum(v == 'ok' for _, v in st.values()), late=sum(v != 'ok' for _, v in st.values()), missed=len(Z)), url=f'{pb.REPO_WEB}/tree/ledger')
+    V = [(p, o) for p, o in R if o['version'] == K['version']]; a = min((o['entry'] for _, o in V), default='9999'); ok = sum(st[p][1] == 'ok' for p, _ in V)
+    return dict(rows=rows, count=dict(version=K['version'], since=a if V else None, all=len(V), ok=ok, late=len(V) - ok, missed=sum(k[:10] >= a for k in Z)), url=f'{pb.REPO_WEB}/tree/ledger')

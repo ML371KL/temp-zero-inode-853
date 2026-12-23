@@ -157,6 +157,13 @@ class Journal(unittest.TestCase):
     def test_record_once_and_salt(self):
         a = dict(adr=[['S000', 1, 1, None]]); self.assertEqual(journal.record('closing', DAY, a, dict(adr=LAST)), 1); self.assertEqual(journal.record('closing', DAY, a, dict(adr=LAST)), 0); o = json.loads((DIARY / f'{DAY}/adr.json').read_text()); self.assertEqual(len(o['inputs']['соль']), 32); self.assertEqual(o['cutoff'], '2026-12-18T15:50:00-05:00'); self.assertEqual(journal.cutoff('closing', '2026-12-24'), '2026-12-24T12:50:00-05:00')
 
+    def test_new_version_starts_count_again(self):
+        journal.record('closing', DAY, dict(adr=[['S000', 1, 1, None]]), dict(adr=LAST)); c = journal.page()['count']; self.assertEqual([c['all'], c['late'], c['since'], c['version']], [1, 1, str(DAY), ru.VERSION]); old = journal.K; journal.K = {**old, 'version': '9.9.9'}
+        try:
+            c = journal.page()['count']; self.assertEqual([c['all'], c['missed'], c['since']], [0, 0, None]); self.assertEqual(len(journal.page()['rows']), 1)
+        finally:
+            journal.K = old
+
     def test_missed(self):
         dump(STATE / 'start.json', dict(diary='2026-12-01')); (STATE / 'missed.json').unlink(missing_ok=True); journal.record('morning', DAY, dict(peers=[['S000', 1, 1, None]], ins=[], report=[], ssr=[], gaps=[], traps=[]), dict(peers=DAY)); journal.missed(DAY); z = load(STATE / 'missed.json'); self.assertFalse(any(k.endswith('peers') or k.endswith('|ssr') for k in z)); self.assertIn(f'{DAY}|adr', z)
 
