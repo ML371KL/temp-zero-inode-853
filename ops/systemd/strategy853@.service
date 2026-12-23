@@ -33,6 +33,7 @@ LockPersonality=yes
 NoNewPrivileges=yes
 InaccessiblePaths=-/srv
 # Только интернет: ни ботов, ни шлюзов IBKR на этой машине, ни частных сетей. Исключение — разрешение имён.
+# Внешние адреса самой машины добавляет установка (strategy853@.service.d/own-addresses.conf): шлюз бота слушает и на них.
 IPAddressAllow=127.0.0.53/32
 IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
 
