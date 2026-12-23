@@ -126,5 +126,5 @@ class Closing(unittest.TestCase):
         T=self.A['T']; c=type('C',(),{})(); c.T=T; c.D=Store(ROOT,self.start,groups=()).days; c.S=type('S',(),{'snap':{T-9:1}})(); t=np.arange(1,T); o=ru._asof(c,'adr',dict(t=t,y=np.zeros(T-1),g=np.ones(T),c=np.ones(T),q=np.ones(T))); L=ru.LATE['adr']; Z=np.load(ru.M/'late.npz')['adr']; D=c.D.astype(int); self.assertEqual(o['y'][T-9],0.); self.assertEqual(o['g'][T-8],1.); i=int(np.flatnonzero(~np.isin(D,Z[:,0]))[1]); self.assertAlmostEqual(o['y'][i-1],-L['y']); self.assertAlmostEqual(o['g'][i],L['g']); known=np.flatnonzero(np.isin(D,Z[:,0])); known=known[(known!=T-8)&(known>0)]
         if len(known): j=int(known[0]); self.assertAlmostEqual(o['y'][j-1],-Z[Z[:,0]==D[j],1][0])
 class Page(unittest.TestCase):
-    def test_word_about_money(self): self.assertEqual([build.pays(*x) for x in((.5,.9,.4),(.3,.9,.4),(.1,.3,.4),(.1,.3,None))],['окупается','на грани','не окупается','издержки не измерены'])
+    def test_word_about_money(self): self.assertEqual([build.pays(*x) for x in((.7,.5,.9,.4),(.6,.3,.9,.4),(.4,.3,.9,.4),(.39,.3,.9,.4),(.2,.1,.3,.4),(.2,.1,.3,None))],['окупается','на грани','на грани','скорее не окупается','не окупается','издержки не измерены'])
 if __name__=='__main__': unittest.main()

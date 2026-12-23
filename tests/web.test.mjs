@@ -79,6 +79,11 @@ test('фраза, которая держится на числе, исчеза�
   assert.match(page(seven(6)).card('ibit'), /Осеннюю проверку не прошёл; последние три месяца сами по себе — 26 % обычного\./);
   const p = page(from('под вопросом')); assert.match(p.card('peers'), /уверенности, что эффект жив, нет с 11 дек\./); assert.match(p.el['#best'].innerHTML, /title="Данных хватает/);
 });
+test('слово о деньгах — из расчёта: страница его не пересчитывает, вне лучших добавляет «по расчёту»', () => {
+  const w = 'скорее не окупается', p = page(seven(6), { more: { adr: { s: 64, lo: 30, hi: 92, be: 81, money: w }, ibit: { s: 64, lo: 30, hi: 92, be: 81, money: w }, hot_n: { money: 'не окупается', cost_src: 'замер' } } }), small = (box, id) => p.el[box].innerHTML.split(`id="r-${id}"`)[1].match(/<small>([^<]*)<\/small><\/span><\/button>/)[1];
+  assert.equal(small('#best', 'adr'), w); assert.equal(small('#gn', 'ibit'), 'по расчёту ' + w); assert.equal(small('#gn', 'hot_n'), 'не окупается'); assert.equal(small('#best', 'report'), 'на грани');
+  assert.match(p.html, /покрыты у 2 из 6/);                              // уверенно окупаются только «окупается»: «скорее не…» в счёт не идёт
+});
 test('дневник: счёт новой версии отдельно, записи прежней — с её номером', () => {
   const rows = [{ name: 'Соседи', entry: '2026-12-28', exit: '2026-12-28', stamp: 'до срока', x: 0.4, version: null }, { name: 'Ночь', entry: '2026-12-23', exit: '2026-12-24', stamp: 'до срока', x: null, version: '1.0.0' }];
   let p = page(seven(6), { diary: { rows, count: { version: '1.1.0', since: '2026-12-28', all: 1, ok: 1, late: 0, missed: 0 } } }); assert.equal(p.el['#dy'].innerHTML.match(/по версии 1\.0\.0/g).length, 1); assert.match(p.el['#dn'].innerHTML, /^Счёт версии 1\.1\.0 с 28 дек: записей 1, до срока — 1/);

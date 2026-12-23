@@ -25,9 +25,9 @@ def week_only(R,D):
     if len(R)>1 and n.isocalendar()[:2]==e.isocalendar()[:2]: R=R[:-1]+[R[-1][:-1]+(R[-2][-1],)]
     return R,R[-1][-1]
 NUM=('s','lo','hi','dead','pay','money','eff','wide_eff')      # числа, которых нет у правил с «мало данных»: без наблюдений фильтр показал бы исходные 63 %
-def pays(lo,hi,be):
-    """слово о деньгах: вся полоса правее метки окупаемости, поверх неё или левее"""
-    return 'издержки не измерены' if be is None else 'окупается' if lo>be else 'не окупается' if hi<be else 'на грани'
+def pays(s,lo,hi,be):
+    """слово о деньгах: вся полоса правее метки окупаемости; полоса задевает метку, а сама сила правее её — «на грани», левее — «скорее не окупается»; вся полоса левее"""
+    return 'издержки не измерены' if be is None else 'окупается' if lo>be else 'не окупается' if hi<be else 'на грани' if s>=be else 'скорее не окупается'
 def blank(r):
     """«мало данных» — прочерк вместо силы и всего, что из неё посчитано; что говорят сами наблюдения, лежит в m24 и m3"""
     r.update({k:None for k in NUM}|dict(usd=[None]*3,dash=True,eta_gone=None,eta_ask=None,eta_back=None)); return r
@@ -50,7 +50,7 @@ def finish(k,q,t,y,n,w,z,D,T,i0,ex):
         j=np.flatnonzero(e['q']>0); L=e['t'][j].max() if len(j) else -1; j=j[e['t'][j]==L]; tr=[[str(D[L+z.get('off',0)]),z['names'][int(e['a'][i])],int(e['sd'][i]),r_(e['x'][i]*100,2)] for i in j[np.argsort(-np.abs(e['x'][j]))][:10]] if 'names' in z else []
     vy=v*q['ref']**2; m3=alone(y,vy,t,max(a,T-M3),D,q); m24=alone(y,vy,t,int(np.searchsorted(D,D[-1]-np.timedelta64(M24,'D'),side='right')),D,q); x3,xy=net[max(a,T-M3):T],net[y0:T]; m3.update(usd=r_(x3.sum(),-2) if cost is not None else None,pm=r_(1.2816*xy.std()*len(x3)**.5,-2) if cost is not None else None)      # деньги книги за тот же срок; pm — на сколько их качает случай (80 %), по разбросу дней последнего года
     in12=z['q'][y0:T].sum()*1e5; loc=q.get('loc'); gone=[None,None] if slow or state in(st.DEAD,st.LOW) else eta(p,q,J,0.,S0,((st.DEAD,),(st.ASK,st.WEAK,st.DEAD))); weak=[r[-1]==st.LOW for r in R]; col=lambda i:[None if h else r_(r[i]*100) for r,h in zip(R,weak)]
-    r=dict(id=k,grp=meta[2],name=meta[3],what=meta[4],hold=meta[5],unit=meta[6],state=state,since=ch[-1][0] if ch else ds(R[0][0]),prev=ch[-1][1] if ch else None,dash=False,s=r_(s*100),lo=r_(lo*100),hi=r_(hi*100),dead=r_(dead,3),be=r_(be*100) if be is not None else None,pay=r_(pay,2),money=pays(lo,hi,be),
+    r=dict(id=k,grp=meta[2],name=meta[3],what=meta[4],hold=meta[5],unit=meta[6],state=state,since=ch[-1][0] if ch else ds(R[0][0]),prev=ch[-1][1] if ch else None,dash=False,s=r_(s*100),lo=r_(lo*100),hi=r_(hi*100),dead=r_(dead,3),be=r_(be*100) if be is not None else None,pay=r_(pay,2),money=pays(s,lo,hi,be),
         per=ru.PER.get(k,'сделки'),ref=per100(q['usd']),eff=per100(s*q['usd']),cost=ex['round_bps'] if ex and 'round_bps' in ex else per100(cost),y12=[r_(x/in12*1e4,1) if in12 else None for x in(z['g'][y0:T].sum()*1e5,c[y0:T].sum()*1e5 if cost is not None else np.nan)],wide_ref=r_(q['ref']*1e4,1),wide_eff=r_(s*q['ref']*1e4,1),
         cost_src='замер' if ex and 'usd_cost' in ex else 'расчёт',cost_text=ex.get('text') if ex else None,note=ex.get('note') if ex else None,usd=[r_((x-be)*q['usd'],-2) if be is not None else None for x in(s,lo,hi)],usd12=r_(yr,-2) if yr is not None else None,m3=m3,m24=m24,loc=dict(be=r_(loc['usd_cost']/loc['usd']*100),usd=[r_(x*loc['usd']-loc['usd_cost'],-2) for x in(s,lo,hi)]) if loc else None,
         info=r_(q['info'],2),per_year=r_(q['per_year']),slow=slow,need_years=r_(6.25/q['info']**2,1),eta_gone=gone[0],eta_ask=gone[1] if state in(st.OK,st.BACK) else None,eta_back=None if slow or state!=st.DEAD else eta(p,q,J,.8,S0,((st.BACK,st.OK),))[0],weekly=dict(d=[ds(r[0]) for r in R],s=col(1),lo=col(2),hi=col(3)),states=[[ds(R[0][0]),R[0][-1]]]+[[d,b] for d,_,b in ch],quarters=Q,months=M,last=ev,trades=tr,first=ds(a),upto=ds(int(t[-1])))
