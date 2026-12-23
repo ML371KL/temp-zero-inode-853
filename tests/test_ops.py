@@ -160,7 +160,7 @@ class Journal(unittest.TestCase):
     def test_new_version_starts_count_again(self):
         journal.record('closing', DAY, dict(adr=[['S000', 1, 1, None]]), dict(adr=LAST)); c = journal.page()['count']; self.assertEqual([c['all'], c['late'], c['since'], c['version']], [1, 1, str(DAY), ru.VERSION]); old = journal.K; journal.K = {**old, 'version': '9.9.9'}
         try:
-            c = journal.page()['count']; self.assertEqual([c['all'], c['missed'], c['since']], [0, 0, None]); self.assertEqual(len(journal.page()['rows']), 1)
+            c = journal.page()['count']; self.assertEqual([c['all'], c['missed'], c['since']], [0, 0, None]); R = journal.page()['rows']; self.assertEqual([r['version'] for r in R], [ru.VERSION])          # запись прежней версии видна и подписана
         finally:
             journal.K = old
 
