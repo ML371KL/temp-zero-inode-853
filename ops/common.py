@@ -92,6 +92,14 @@ def holes(n=20):
     D = {str(x) for x in Store(STORE, groups=()).days}; end = last_open(); return [d for d in cal.days(cal.shift(end, -n), end) if str(d) not in D and str(d) > min(D)]
 
 
+WAIT = 10                                        # столько торговых дней собираем неполный день и ничего не пишем позже него; дальше считаем с пропуском
+
+
+def awaited(day):
+    """неполный день ещё собирают"""
+    return day >= cal.shift(last_open(), -WAIT)
+
+
 WARN = []                                        # мелкие отказы прогона: он идёт дальше, а в конце выходит с кодом 8
 
 

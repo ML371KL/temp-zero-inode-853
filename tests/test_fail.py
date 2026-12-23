@@ -143,18 +143,18 @@ class Lost(Case):
                 self.assertEqual(sorted(self.obs(o, f[:-4])), sorted(x for x in full[f].split('\n')[1:] if x), f)      # догнали: те же дни и те же числа, что без потери
 
     def test_day_without_net_asset_values(self):
-        """стоимость активов не пришла вовсе: наблюдение «дешёвых фондов» по ней не пишется; ряды её дали — записано то же, что без сбоя"""
+        """стоимость активов не пришла вовсе: со дня, которому она нужна, «дешёвые фонды» ждут — и в дневнике, и на странице; ряды её дали — записано то же, что без сбоя"""
         o = STATE / 'nav'; shutil.rmtree(o, ignore_errors=True); shutil.copytree(OUT, o); W = [cal.shift(LAST, -k) for k in (3, 2, 1, 0)]; full = self.obs(o, 'cef'); true = dict(zip(W, Store(STORE, str(W[0]), trim=False).g['fnd'].N.copy())); keep = true[W[0]]; R = [[q for q in quotes(d) if q['quoteType'] != 'MUTUALFUND'] for d in W]; f = o / 'obs/cef.csv'; f.write_text('\n'.join(x for x in f.read_text().split('\n') if x[:10] < str(W[0]) or x[:4] == 'date') + '\n'); self.drop(*W); [seen(k, LAST) for k in ('cboe', 'eve', 'vx', 'ins', 'hour')]; [sure(d, 'тест') for d in W[:3]]
         for d, q in zip(W, R):
             os.environ['S853_NOW'] = f'{d}T18:40'; ingest.day_file(q, d)
         for d in W[1:]:
             ingest.amend(d, lambda X, d=d: X.update(fnd_N=true[d]))
-        self.assertEqual(ingest.nav_holes(), [W[0]]); self.calc(o); self.assertEqual(load(o / 'sig/cef.json')['last'][0][0], str(LAST)); self.assertLess(self.obs(o, 'cef')[-1][:10], str(LAST)); sure(LAST, 'тест'); self.calc(o); self.assertNotIn(str(W[2]), {x[:10] for x in self.obs(o, 'cef')}); self.assertIn(str(W[3]), {x[:10] for x in self.obs(o, 'cef')}); A = load(STORE / 'assets.json')['fnd']['t']
+        self.assertEqual(ingest.nav_holes(), [W[0]]); self.calc(o); self.assertEqual(load(o / 'sig/cef.json')['last'][0][0], str(W[1])); self.assertLess(self.obs(o, 'cef')[-1][:10], str(LAST)); sure(LAST, 'тест'); self.calc(o); self.assertFalse({str(W[2]), str(W[3])} & {x[:10] for x in self.obs(o, 'cef')}); A = load(STORE / 'assets.json')['fnd']['t']
 
         class Y:
             def chart(s, sym, **k):
                 return {}, [(int(dt.datetime.combine(W[0], dt.time(9, 30), NY).timestamp()), 1., 1., 1., float(keep[A.index(sym[1:-1])]), 0., 0.)], {}, {}
-        ingest.nav_charts(Y()); self.assertEqual(ingest.nav_holes(), []); np.testing.assert_allclose(np.load(STORE / f'live/{W[0]}.npz')['fnd_N'], keep, rtol=1e-6); self.calc(o); self.assertEqual([x for x in self.obs(o, 'cef') if x[:10] == str(W[2])], [x for x in full if x[:10] == str(W[2])])
+        ingest.nav_charts(Y()); self.assertEqual(ingest.nav_holes(), []); np.testing.assert_allclose(np.load(STORE / f'live/{W[0]}.npz')['fnd_N'], keep, rtol=1e-6); self.calc(o); self.assertEqual([x for x in self.obs(o, 'cef') if x[:10] >= str(W[2])], [x for x in full if x[:10] >= str(W[2])])
 
     def test_rebuild_from_charts(self):
         """день, собранный из рядов по одной бумаге, равен потерянному; обрыв посередине — продолжаем с того же места; чужих данных за сегодня не берём"""

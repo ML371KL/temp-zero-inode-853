@@ -56,10 +56,10 @@ def ref840():
 
 
 def lateness(P):
-    """каким правилам давно не приходит вход: {правило: последний день данных}, и у кого он не приходит DEAD_DAYS торговых дней. Одинаково для всех: нет цен дня — стоят все"""
-    now_, late, dead = last_open(), {}, []
+    """каким правилам давно не приходит вход: {правило: последний день данных}, и у кого он не приходит DEAD_DAYS торговых дней. Одинаково для всех: нет цен дня — стоят все. Потерянный день, пока его собирают, — тоже: позже него новых наблюдений нет"""
+    now_, late, dead = last_open(), {}, []; h = min((d for d in holes() if awaited(d)), default=None); top = min(P['asof'], str(cal.shift(h, -1))) if h else P['asof']
     for r in P['rules']:
-        s = min(P['asof'], seen(RULE_INPUT.get(r['id'], '')) or P['asof']); n = len(cal.days(dt.date.fromisoformat(s), now_)) - 1
+        s = min(top, seen(RULE_INPUT.get(r['id'], '')) or top); n = len(cal.days(dt.date.fromisoformat(s), now_)) - 1
         if n >= LATE_DAYS:
             late[r['id']] = s
         if n >= DEAD_DAYS:

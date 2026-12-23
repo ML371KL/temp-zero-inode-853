@@ -16,15 +16,25 @@ CLOSING = ('adr', 'hot_n', 'cef', 'funds', 'ibit', 'turn', 'rebal', 'bonds', 'pr
 EVENING = ('hot_s', 'flow', 'vix')                                                # решает закрытие, вход на следующем открытии
 
 
-def pre_row(q, day):
-    """строка до открытия: вчерашнее закрытие с учётом сегодняшних выплаты и сплита; открытие — сделка до открытия, иначе середина котировки, иначе вчерашняя цена"""
+FRESH = 10                                        # минут к моменту снимка: сделка старше — уже не цена. Разрыв от 3 % к открытию исчезал у 3 % бумаг со сделкой не старше десяти минут, у 16 % — старше, у 46 % — старше получаса (57 дней, 689 бумаг)
+
+
+def moment(R, day):
+    """момент снимка до открытия — самая свежая сделка в нём: у ходовых бумаг они идут каждую секунду. 0 — сделок сегодня не было"""
+    return max((q['preMarketTime'] for q in R if q.get('preMarketTime') and day_of(q['preMarketTime']) == day), default=0)
+
+
+def pre_row(q, day, at=None):
+    """строка до открытия: вчерашнее закрытие с учётом сегодняшних выплаты и сплита; открытие — сделка не старше FRESH минут к моменту снимка at, иначе середина двусторонней котировки, иначе вчерашняя цена.
+    Свежей сделке верим и одной, и вдали от котировки: котировка Yahoo до открытия врёт чаще (23.12.2026 при споре сделка была ближе к открытию у 27 бумаг из 29).
+    Слабое место — разрыв от 3 %, который за последние девять минут создала одна сделка: таких 2 % и подтверждается половина. Отсев снял бы поровну ложных и настоящих (10 и 10), поэтому его нет"""
     p, t = q.get('regularMarketPrice'), q.get('regularMarketTime')
     if not p or not t or day_of(t) >= day or (day - day_of(t)).days > 7:
         return None
     dv, sp = co.actions(q, day); P = (p - dv) / sp if sp else p - dv; b, a = q.get('bid'), q.get('ask'); m = q.get('preMarketPrice'); mt = q.get('preMarketTime')
     if q.get('marketState') == 'REGULAR' and q.get('regularMarketOpen'):
         return None
-    O = m if m and mt and day_of(mt) == day else (a + b) / 2 if a and b and 0 < a - b < .01 * a and abs((a + b) / 2 / P - 1) < .5 else P
+    O = m if m and mt and day_of(mt) == day and (at or now().timestamp()) - mt <= FRESH * 60 else (a + b) / 2 if a and b and 0 < a - b < .01 * a and abs((a + b) / 2 / P - 1) < .5 else P
     if min(abs(O / P * k - 1) for k in (2, 3, 4, 5, 8, 10, 15, 20, 25, 30, 40, 50, .5, 1 / 3, .25, .2, .1)) < .03 and not 1 / 1.45 < O / P < 1.45:
         return None                                # похоже на сплит, о котором котировка ещё не сказала: такая ночь — не движение цены
     return O, O, O, O, 0., P
@@ -87,7 +97,7 @@ def _plain(L):
 
 def morning(day, R, only=MORNING):
     """списки на открытие дня day по ценам до открытия"""
-    S, T = shadow(day, R, pre_row, 1); c = Ctx(S); X = Ext(STORE); o = {}; A = {symbol(t): t for t in c.k.t}
+    at = moment(R, day); S, T = shadow(day, R, lambda q, d: pre_row(q, d, at), 1); c = Ctx(S); X = Ext(STORE); o = {}; A = {symbol(t): t for t in c.k.t}
     if 'peers' in only:
         o['peers'] = _book(c, sd.peers(c, t0=T), 't', T)
     if 'ssr' in only:
@@ -112,6 +122,11 @@ def morning(day, R, only=MORNING):
     if 'ins' in only:
         Z = si.build(c, X.ins()); o['ins'] = _book(c, si.ins(c, Z, si.pred(c, Z, json.load(open(ru.M / 'ins.json')))), 't', T)
     return o
+
+
+def by_open(days):
+    """«Соседи»: какими вышли бы списки прошедших дней по самим ценам открытия. С ними сверяются утренние записи: утром этих цен ещё нет"""
+    S, _ = shadow(max(days), ahead=0); c = Ctx(S); T = {d: S.idx(str(d)) for d in days}; E = sd.peers(c, t0=min(T.values())); return {d: _book(c, E, 't', t) for d, t in T.items()}
 
 
 def closing(day, R):

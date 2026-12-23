@@ -122,6 +122,22 @@ def results():
     log(f'итогов записано: {n}'); return n
 
 
+def match():
+    """сколько бумаг утренней записи «Соседей» оказалось и в списке по самим ценам открытия: доход правила посчитан по ним, а торговать пришлось бы утренним списком. {версия: {день: [утром, по открытию, общих]}}.
+    День считается, когда его открытия подтверждены и перед ним нет дня, который ещё собирают"""
+    import lists
+    p = STATE / 'match.json'; Z = load(p, {}); V = Z.setdefault(K['version'], {}); ok = sure(); gap = min((str(h) for h in holes() if awaited(h)), default='9999'); W = {}
+    for f, o in records():
+        d = o['entry']
+        if o['version'] == K['version'] and d not in V and d in ok and d < gap and (STORE / f'live/{d}.npz').exists() and (f.stem == 'peers' or f.stem == 'empty-morning' and 'peers' in o['note'].split(': ')[-1].split(', ')):
+            W[d] = {(t, s) for t, s, *_ in o['items']}
+    if W:
+        for d, L in lists.by_open([dt.date.fromisoformat(d) for d in sorted(W)]).items():
+            b = {(t, s) for t, s, *_ in L}; V[str(d)] = [len(W[str(d)]), len(b), len(W[str(d)] & b)]; log(f'«Соседи» {d}: утром бумаг {len(W[str(d)])}, по открытию {len(b)}, общих {len(W[str(d)] & b)}')
+        dump(p, Z)
+    return len(W)
+
+
 def because(day, what, why):
     """запомнить настоящую причину, по которой записи за день может не быть: what — момент или правило"""
     p = STATE / 'fail.json'; z = load(p, {}); z[f'{day}|{what}'] = str(why)[:200]; dump(p, dict(sorted(z.items())[-120:]))
@@ -189,4 +205,5 @@ def page(n=16):
         t, v = st[p]; r = load(p.with_name(p.stem + '.result.json')); w = {'ok': 'до срока', 'late': 'с опозданием', 'unstamped': 'без отметки'}[v] + (', по неполному снимку' if FEW in o['note'] else '')
         rows.append(dict(name=NAME[o['rule']], entry=o['entry'], exit=o['exit'], stamp=(f'{t.astimezone(MSK):%d.%m %H:%M} МСК, ' if t else '') + w, x=None if not r or r['x'] is None else round(r['x'] * 100, 2), note='сделок не вышло' if r and r['x'] is None else None, version=None if o['version'] == K['version'] else o['version']))
     V = [(p, o) for p, o in R if o['version'] == K['version']]; a = min((o['entry'] for _, o in V), default='9999'); ok = sum(st[p][1] == 'ok' for p, _ in V)
-    return dict(rows=rows, count=dict(version=K['version'], since=a if V else None, all=len(V), ok=ok, late=len(V) - ok, missed=sum(k[:10] >= a for k in Z)), url=f'{pb.REPO_WEB}/tree/ledger')
+    M = list(load(STATE / 'match.json', {}).get(K['version'], {}).values()); q = [sum(x[i] for x in M) for i in range(3)]
+    return dict(rows=rows, match=dict(days=len(M), morning=q[0], open=q[1], common=q[2]), count=dict(version=K['version'], since=a if V else None, all=len(V), ok=ok, late=len(V) - ok, missed=sum(k[:10] >= a for k in Z)), url=f'{pb.REPO_WEB}/tree/ledger')

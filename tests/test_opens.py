@@ -76,9 +76,9 @@ class Snapshot(Case):
     def test_hour(self):
         """один будильник на обычный и короткий день: работает звонок, который вскоре после закрытия; лишний ничего не доказывает"""
         self.shots(self.true[LAST], self.true[LAST])
-        for d, t, n in ((LAST, '13:20', 0), (LAST, '16:20', 1), ('2026-12-24', '16:20', 1), ('2026-12-25', '16:20', 1)):
+        for d, t, n in ((LAST, '13:20', 0), (LAST, '16:20', 2), ('2026-12-24', '16:20', 2), ('2026-12-25', '16:20', 2)):
             at(d, t); (STATE / 'idle').unlink(missing_ok=True); os.environ['INVOCATION_ID'] = 'x'; self.assertEqual(run.main('opens'), 0); self.assertEqual((len(self.taken), (STATE / 'idle').exists()), (n, d != LAST or t != '16:20'), (d, t))
-        del os.environ['INVOCATION_ID']; at('2026-12-24', '13:20'); short = lambda R: [{**q, 'regularMarketTime': int(dt.datetime(2026, 12, 24, 13, tzinfo=NY).timestamp())} for q in R]; tf.snap(short(self.day[LAST]), '2026-12-24', '1240-last'); self.shots(short(self.true[LAST])); self.assertEqual(run.main('opens'), 0); self.assertEqual((self.taken, self.slept), (['open'], []))
+        del os.environ['INVOCATION_ID']; at('2026-12-24', '13:20'); short = lambda R: [{**q, 'regularMarketTime': int(dt.datetime(2026, 12, 24, 13, tzinfo=NY).timestamp())} for q in R]; tf.snap(short(self.day[LAST]), '2026-12-24', '1240-last'); self.slept.clear(); self.shots(short(self.true[LAST]), short(self.true[LAST])); self.assertEqual(run.main('opens'), 0); self.assertEqual((self.taken, self.slept), (['open'] * 2, [600]))
 
     def test_second_try(self):
         """Yahoo ещё не показал верные — через десять минут второй снимок, больше двух не бывает"""

@@ -210,9 +210,9 @@ class Words(unittest.TestCase):
             self.assertNotIn(w, t)
 
     def test_doubt_is_told_once(self):
-        """«под вопросом» — письмо, если до того слово было живым; пришло из «мало данных» или из «не виден» — молчим, и о том, что уже сказано, второй раз не пишем"""
+        """«под вопросом» — письмо, если до того слово было живым, пусть и с «мало данных» между ними; пришло из «не виден» — молчим, и о том, что уже сказано, второй раз не пишем"""
         shutil.rmtree(STATE / 'outbox', ignore_errors=True); (STATE / 'said.json').unlink(missing_ok=True); P = load(OUT / 'panel.json'); r = P['rules'][1]; r.update(s=60, lo=-5, hi=95); d = iter(str(dt.date(2027, 1, 8) + dt.timedelta(7 * i)) for i in range(40)); n = lambda s: (r.update(state=s), P.update(asof=next(d)), notify.changes(P))[2]
-        self.assertEqual([n(s) for s in ('жив', 'под вопросом', 'жив', 'под вопросом', 'не виден', 'под вопросом', 'не виден', 'под вопросом', 'вернулся', 'жив', 'мало', 'под вопросом', 'жив', 'под вопросом')], [0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1]); t = [json.loads(p.read_text())['text'] for p in sorted((STATE / 'outbox').glob('*.json'))]; self.assertIn('под вопросом', t[0]); self.assertIn('третью неделю', t[0]); self.assertIn('Было: жив', t[0])
+        self.assertEqual([n(s) for s in ('жив', 'под вопросом', 'жив', 'под вопросом', 'не виден', 'под вопросом', 'не виден', 'под вопросом', 'вернулся', 'жив', 'мало', 'под вопросом', 'жив', 'под вопросом')], [0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1]); t = [json.loads(p.read_text())['text'] for p in sorted((STATE / 'outbox').glob('*.json'))]; self.assertIn('под вопросом', t[0]); self.assertIn('третью неделю', t[0]); self.assertIn('Было: жив', t[0])
         for w in ('None', 'фильтр', 'б.п.'):
             self.assertNotIn(w, ''.join(t))
 
