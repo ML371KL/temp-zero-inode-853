@@ -176,8 +176,8 @@ class Journal(unittest.TestCase):
 
 class Words(unittest.TestCase):
     def test_letters_once(self):
-        shutil.rmtree(STATE / 'outbox', ignore_errors=True); (STATE / 'said.json').unlink(missing_ok=True); P = load(OUT / 'panel.json'); r = P['rules'][0]; r.update(s=60, lo=-5, hi=95); n = lambda s, d: (r.update(state=s), P.update(asof=d), notify.changes(P))[2]; n('жив', '2026-12-04'); self.assertEqual(n('мало', '2026-12-11'), 0); self.assertEqual(n('не виден', '2026-12-18'), 1); self.assertEqual(n('не виден', '2026-12-18'), 0); self.assertEqual(n('мало', '2026-12-24'), 0); self.assertEqual(n('жив', '2026-12-31'), 1); self.assertEqual(n('мало', '2027-01-08'), 0); self.assertEqual(n('жив', '2027-01-15'), 0)
-        t = json.loads((STATE / f"outbox/2026-12-18-{r['id']}.json").read_text())['text']; self.assertIn('Сила стратегий · Соседи: не виден', t); self.assertIn('Было: мало данных', t); self.assertIn('МСК', t)
+        shutil.rmtree(STATE / 'outbox', ignore_errors=True); (STATE / 'said.json').unlink(missing_ok=True); P = load(OUT / 'panel.json'); r = P['rules'][0]; r.update(s=60, lo=-5, hi=95, m3=dict(n=9, s=26, lo=-35, hi=88, usd=-4100.)); n = lambda s, d: (r.update(state=s), P.update(asof=d), notify.changes(P))[2]; n('жив', '2026-12-04'); self.assertEqual(n('мало', '2026-12-11'), 0); self.assertEqual(n('не виден', '2026-12-18'), 1); self.assertEqual(n('не виден', '2026-12-18'), 0); self.assertEqual(n('мало', '2026-12-24'), 0); self.assertEqual(n('жив', '2026-12-31'), 1); self.assertEqual(n('мало', '2027-01-08'), 0); self.assertEqual(n('жив', '2027-01-15'), 0)
+        t = json.loads((STATE / f"outbox/2026-12-18-{r['id']}.json").read_text())['text']; self.assertIn('Сила стратегий · Соседи: не виден', t); self.assertIn('Было: мало данных', t); self.assertIn('книга −$4,1 тыс.\n', t); self.assertIn('МСК', t)
         for w in ('фильтр', 'апостериор', 'б.п.', 'None'):
             self.assertNotIn(w, t)
 
