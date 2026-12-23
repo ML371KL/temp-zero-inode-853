@@ -10,6 +10,7 @@ weekly   суббота и воскресенье  новые бумаги би�
 monthly  первое воскресенье  последние 250 дней наблюдений заново против дневника"""
 import fcntl, json, shutil, sys, time, traceback
 from common import *
+import numpy as np
 import feed, ingest, inputs, journal, lists, notify, publish
 from yahoo import YahooError
 
@@ -19,7 +20,7 @@ def soft(name, f, *a):
     try:
         return f(*a)
     except Exception as e:
-        warn(f'{name}: {e!r}'[:200]); return None
+        warn(f'{name}: {e if isinstance(e, Alarm) else repr(e)}'[:200]); return None
 
 
 def trading(d, what):
@@ -80,15 +81,33 @@ def last_history():
 
 
 # ---------------------------------------------------------------- расчёт
+SPAN = dict(turn=3, bonds=4, rebal=5, flow=5, exdiv=6, prefs=10, s1a=10, vix=10)       # сколько торговых дней длится сделка; у прочих — один
+
+
+def wait_for(H, f):
+    """дыра в ценах портит не только свой день: назавтра правило отбирает бумаги по позавчерашним ценам, а долгая сделка теряет ход потерянного дня.
+    Такие наблюдения не пишем: дневник не правится задним числом. Соберут день — допишутся сами. f — build.add_obs"""
+    def add(out, k, D, z, al):
+        bad = {str(d) for h in H for d in D[D > np.datetime64(h)][:SPAN.get(k, 1)]}; m = np.array([str(D[t]) not in bad for t in z['t']], bool); return f(out, k, D, {**z, **{q: z[q][m] for q in 'tyn'}}, al)
+    return add
+
+
 def calc():
     """ежедневный расчёт по всему, что есть в хранилище; правила без сегодняшнего входа показывают прежнее и догонят потом"""
     import build
     from store import Store
     D = Store(STORE, groups=()).days; a = str(D[-1]); b = str(D[-2]); s = lambda i: seen(i) or ''
-    hold = [k for k, bad in (('weekend', s('cboe') < a), ('gaps', s('cboe') < b), ('news', s('cboe') < b), ('ibit', s('eve') < b), ('vix', s('vx') < b or s('cboe') < b), ('ins', s('ins') < b)) if bad]
+    hold = [k for k, bad in (('weekend', s('cboe') < a), ('gaps', s('cboe') < b), ('news', s('cboe') < b), ('ibit', s('eve') < b), ('vix', s('vx') < b or s('cboe') < b), ('ins', s('ins') < b), ('traps', s('hour') < a)) if bad]
     if hold:
         log('ждут своего входа:', hold)
-    rep = {}; P = build.main(STORE, OUT, daily=True, hold=hold, report=rep); ch = {k: v[1] for k, v in rep.items() if v[1]}; log('дописано наблюдений:', {k: v[0] for k, v in rep.items() if v[0]})
+    H = holes(build.TAIL); rep = {}; old = build.add_obs
+    if H:
+        log('дни без цен:', [str(h) for h in H]); build.add_obs = wait_for(H, old)
+    try:
+        P = build.main(STORE, OUT, daily=True, hold=hold, report=rep)
+    finally:
+        build.add_obs = old
+    ch = {k: v[1] for k, v in rep.items() if v[1]}; log('дописано наблюдений:', {k: v[0] for k, v in rep.items() if v[0]})
     if ch:
         warn(f'прошлые наблюдения вышли бы другими: {ch}')
     return P
@@ -108,10 +127,8 @@ def close():
 def day_done(d):
     """всё, что делается один раз после закрытия дня d. Не вышло в 18:30 — повторит ночной прогон, не вышло ночью — утренний: до открытия котировки ещё за вчера"""
     y, _ = feed.client(); R, _ = feed.snapshot('close'); ingest.day_file(R, d, y)
-    from store import Store
-    from ctx import Ctx
     soft('выплаты', inputs.divs, R, d); soft('отчёты', inputs.earn, d); soft('ряды Cboe', inputs.series, y, d); soft('фьючерсы VIX', inputs.vx, d); soft('вечер фондов', inputs.eve, y, d)
-    D = Store(STORE, groups=()).days; S = Store(STORE, str(D[-140]), groups=('stk', 'fnd')); soft('первый час', inputs.hour, y, S, Ctx(S), d); del S
+    soft('первый час', inputs.hours, y)
     P = calc(); soft('итоги', journal.results)
     if cal.nxt(d).isocalendar()[:2] != d.isocalendar()[:2]:
         publish.no_data(P); soft('письма', notify.changes, P)        # «мало данных» из-за молчащего входа — не повод для письма
@@ -124,7 +141,7 @@ def evening(d):
 
 # ---------------------------------------------------------------- ночь и утро
 def late_inputs(d):
-    y, _ = feed.client(); soft('ряды Cboe', inputs.series, y, d); soft('фьючерсы VIX', inputs.vx, d); soft('вечер фондов', inputs.eve, y, d)
+    y, _ = feed.client(); soft('ряды Cboe', inputs.series, y, d); soft('фьючерсы VIX', inputs.vx, d); soft('вечер фондов', inputs.eve, y, d); soft('первый час', inputs.hours, y)
 
 
 def night():
@@ -140,13 +157,16 @@ def night():
 def check():
     d = last_open(); t = now().date(); y, _ = feed.client(); R, _ = feed.snapshot('check'); ingest.fill_nav(R)
     if (STORE / f'live/{d}.npz').exists():
-        ingest.verify(R, d)
+        soft('сверка закрытий', ingest.verify, R, d)
     elif d > last_history():
         log('вчерашний день не записан — делаю сейчас'); day_done(d)
-    late_inputs(d); ok = soft('покупки инсайдеров', inputs.insiders, d); calc()
+    late_inputs(d); ok = soft('покупки инсайдеров', inputs.insiders, d); calc(); soft('итоги', journal.results)
     if ok and cal.is_open(t) and now() < dt.datetime.combine(t, dt.time(9, 10), NY):
         journal.record('morning', t, {k: v for k, v in lists.morning(t, R, ('ins',)).items() if v}, {'ins': t}, None, 'покупки прошлого дня из ленты панели 840')
     journal.publish(); show()
+    h = holes()
+    if h:                                         # каждое утро, пока день не собран
+        warn(daily(f'нет цен за {", ".join(map(str, h[:5]))} — считаю с пропуском'))
 
 
 def weekly():
@@ -180,11 +200,13 @@ def monthly():
 def main(name):
     STATE.mkdir(exist_ok=True); L = open(STATE / 'lock', 'w'); fcntl.flock(L, fcntl.LOCK_EX); t0 = time.time(); why = None        # прогоны не пересекаются
     try:
-        globals()[name](); code = 0
+        sweep(); globals()[name](); code = 0
     except Alarm as e:
         code, why = 8, str(e); log(f'!! {e}')
     except Exception as e:
         traceback.print_exc(); code, why = 1, f'{type(e).__name__}: {e}'[:200]
+    if code == 1:
+        log(f'ПРОВАЛ на шаге «{name}» ({DAYS[now().weekday()]}): {why}')          # по этой строке мост отличает новую беду от прежней: день недели не даёт ему промолчать назавтра
     if code and name in ('morning', 'closing'):
         z = load(STATE / 'fail.json', {}); z[f'{now().date()}|{name}'] = why; dump(STATE / 'fail.json', dict(sorted(z.items())[-60:]))
     if not code and WARN:

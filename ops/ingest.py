@@ -1,9 +1,10 @@
-"""Файл дня: снимок после закрытия → store/live/ГГГГ-ММ-ДД.npz. Записанные цены не меняются никогда; позже дописывается только пустая стоимость активов фондов (она выходит вечером или утром)."""
+"""Файл дня: снимок после закрытия → store/live/ГГГГ-ММ-ДД.npz. Записанные цены не меняются; в тот же прогон, до расчёта, выбрасываются подозрительные открытия, позже дописывается пустая стоимость активов фондов (она выходит вечером или утром)."""
 import json, re
 from common import *
 import numpy as np
 import collect as co
 from store import Store
+from feed import Shut
 from yahoo import YahooError, symbol
 
 GR = ('stk', 'fnd', 'prf')
@@ -15,30 +16,35 @@ def nav_day(ts):
 
 
 def prev_close(day):
-    S = Store(STORE, str(day - dt.timedelta(12)), str(day - cal.D1), fields={g: ('C',) for g in GR}, trim=False); return {g: S.g[g].C[-1] for g in GR}, S.days[-1].astype(object)
+    """закрытия последнего записанного дня перед day и сам этот день"""
+    D = Store(STORE, end=str(day - cal.D1), groups=()).days; S = Store(STORE, str(D[-1]), str(D[-1]), fields={g: ('C',) for g in GR}, trim=False); return {g: S.g[g].C[-1] for g in GR}, D[-1].astype(object)
+
+
+def amend(day, f):
+    """поправить записанный файл дня целиком и разом: f получает столбцы и меняет их на месте"""
+    p = STORE / f'live/{day}.npz'; X = dict(np.load(p)); f(X); t = STATE / f'nav-{day}.npz'; np.savez_compressed(t, **X); os.replace(t, p)
 
 
 def day_file(R, day, client=None):
-    """записать день. Мало цен, чужая дата или дыра перед днём — тревога, день не записан"""
+    """записать день. Мало цен или чужая дата — тревога, день не записан. Перед днём дыра — тоже тревога, но день пишется: ход дня считается внутри его файла, вчерашнее закрытие называет сама котировка"""
     p = STORE / f'live/{day}.npz'
     if p.exists():
         log(f'день {day} уже записан'); return False
-    for t in STORE.glob('live/*.tmp.npz'):          # обрывок прошлого сбоя: хранилище его не прочтёт
-        t.unlink()
     Q = {q['symbol']: q for q in R}; w = Q.get('IWM', {})
     if day_of(w.get('regularMarketTime') or 0) != day:
-        raise Alarm(f'котировки не за {day}: последняя сделка IWM — {day_of(w.get("regularMarketTime") or 0)}')
-    pc, last = prev_close(day)
-    if last != cal.shift(day, -1):
-        raise Alarm(f'перед {day} пропущен день: в хранилище последний {last}')
-    A = load(STORE / 'assets.json'); X, W = co.day(R, A, day, pc); X['fnd_N'][:] = np.nan
-    far = differ(R, A, pc, day); n = int(np.isfinite(X['stk_C']).sum()); bad = check_open(X, A, pc, client) if client else []
+        raise Alarm(daily(f'день {day} не записан: котировки не за него, последняя сделка IWM — {day_of(w.get("regularMarketTime") or 0)}'))
+    pc, last = prev_close(day); gap = cal.days(last + cal.D1, day - cal.D1)
+    A = load(STORE / 'assets.json'); X, W = co.day(R, A, day, pc); X['fnd_N'][:] = np.nan; far = [] if gap else differ(R, A, pc, day); n = int(np.isfinite(X['stk_C']).sum())
     STORE.joinpath('live').mkdir(exist_ok=True)
     try:
         co.write(STORE, str(day), X, A, pc)
     except ValueError as e:
-        raise Alarm(str(e)) from e
-    fill_nav(R); gone(R, A, pc, X, day); log(f'день {day} записан: акций {n}, вчерашнее закрытие разошлось у {len(far)} {far[:8]}, открытий выброшено {len(bad)} {bad[:8]}')
+        raise Alarm(daily(str(e))) from e
+    log(f'день {day} записан: акций {n}, вчерашнее закрытие разошлось у {len(far)} {far[:8]}'); fill_nav(R); gone(R, A, pc, X, day)
+    if gap:
+        warn(f'перед {day} пропущено дней: {len(gap)} ({", ".join(map(str, gap[:5]))}) — считаю дальше с пропуском')
+    if client:
+        check_open(day, X, A, client)
     if len(far) > .01 * n and (STORE / f'live/{last}.npz').exists():        # первый день после истории: у истории другой источник закрытий и цены до осенних сплитов, расхождения ожидаемы
         warn(f'вчерашнее закрытие разошлось у {len(far)} бумаг из {n}')
     return True
@@ -56,21 +62,24 @@ def differ(R, A, pc, day):
     return o
 
 
-def check_open(X, A, pc, y, limit=40):
-    """подозрительное открытие: разрыв больше 12 % и больше чем на 1 % мимо первой минуты торгов — открытие дня выбрасываем"""
+def check_open(day, X, A, y, limit=40):
+    """подозрительное открытие: разрыв больше 12 % и больше чем на 1 % мимо первой минуты торгов — открытие дня выбрасываем. Файл дня к этому часу уже записан: отказ рядов его не задержит"""
     with np.errstate(all='ignore'):
         g = np.abs(X['stk_O'] / X['stk_P'] - 1); dv = X['stk_C'] * X['stk_V']
-    u = np.flatnonzero((g > .12) & (dv > 3e6)); u = u[np.argsort(-dv[u])][:limit]; bad = []
-    for j in u:
-        t = A['stk']['t'][j]
+    u = np.flatnonzero((g > .12) & (dv > 3e6)); u = u[np.argsort(-dv[u])]; bad, n = [], 0
+    for j in u[:limit]:
         try:
-            _, b, _, _ = y.chart(symbol(t), interval='1m', rng='1d')
+            _, b, _, _ = y.chart(symbol(A['stk']['t'][j]), interval='1m', rng='1d')
+        except Shut as e:
+            log(e); break
         except (YahooError, KeyError, IndexError, TypeError):
             continue
-        f = next((q for q in b if dt.datetime.fromtimestamp(q[0], NY).strftime('%H:%M') >= '09:30'), None)
+        f = next((q for q in b if dt.datetime.fromtimestamp(q[0], NY).strftime('%H:%M') >= '09:30'), None); n += 1
         if f and f[1] and dt.datetime.fromtimestamp(f[0], NY).strftime('%H:%M') <= '09:35' and abs(X['stk_O'][j] / f[1] - 1) > .01:
-            X['stk_O'][j] = np.nan; bad.append(t)
-    return bad
+            bad.append(j)
+    if bad:
+        amend(day, lambda Z: Z['stk_O'].__setitem__(bad, np.nan))
+    log(f'подозрительных открытий {len(u)}, проверено {n}, выброшено {len(bad)} {[A["stk"]["t"][j] for j in bad[:8]]}'); return [A['stk']['t'][j] for j in bad]
 
 
 def fill_nav(R):
@@ -89,7 +98,7 @@ def fill_nav(R):
             if i < len(N) and not np.isfinite(N[i]):
                 N[i] = x; k += 1
         if k:
-            t = STATE / f'nav-{d}.npz'; np.savez_compressed(t, **z); os.replace(t, p)
+            amend(d, lambda Z: Z.update(fnd_N=N))
         m = int(np.isfinite(N).sum()); log(f'стоимость активов за {d}: +{k}, всего {m}')
         if m > 150:
             seen('nav', d)
@@ -130,9 +139,13 @@ def etalon(y, day, k=200):
     for i in rg.choice(u, min(k, len(u)), replace=False):
         try:
             _, b, _, _ = y.chart(symbol(G.t[i]), rng='5d')
+        except Shut:
+            break
         except (YahooError, KeyError, IndexError, TypeError):
             continue
         q = next((x for x in b if day_of(x[0]) == day), None)
         if q and q[4]:
             o.append((G.t[i], round((float(G.C[-1, i]) / q[4] - 1) * 1e4, 1), round((float(G.O[-1, i]) / q[1] - 1) * 1e4, 1) if q[1] and np.isfinite(G.O[-1, i]) else None))
+    if len(o) < 20:
+        log(f'сверка с рядами: ответили {len(o)} бумаг — судить не по чему'); return None
     c = np.abs([x[1] for x in o]); p = STATE / 'etalon.json'; z = load(p, {}); w = dt.datetime.fromtimestamp((STORE / f'live/{day}.npz').stat().st_mtime, NY); z.setdefault(str(day), {}); z[str(day)] = dict(written=z[str(day)].get('written') or f'{w:%Y-%m-%d %H:%M}', n=len(o), close1=round(float((c <= 1).mean()), 4), open1=round(float(np.mean([abs(x[2]) <= 1 for x in o if x[2] is not None])), 4), worst=sorted(o, key=lambda x: -abs(x[1]))[:5]); dump(p, z); log('сверка с рядами по одной бумаге:', z[str(day)]); return z[str(day)]

@@ -47,6 +47,6 @@ def write(root,when,X,assets,prevC=None):
     if p.exists(): raise FileExistsError(f'{p}: день уже записан и не переписывается')
     n=np.isfinite(X['stk_C']).sum(); m=np.isfinite(prevC['stk']).sum() if prevC is not None else 0
     if m and n<MIN_SHARE*m: raise ValueError(f'мало цен: {n} из {m} — день не записан')
-    t=p.with_suffix('.tmp.npz'); np.savez_compressed(t,**X); t.rename(p); return int(n)
+    t=root/f'{when}.tmp.npz'; np.savez_compressed(t,**X); t.rename(p); return int(n)        # черновик лежит рядом с live/, а не внутри: обрывок не мешает читать хранилище
 if __name__=='__main__':
     root,snap,d=Path(sys.argv[2]),sys.argv[3],dt.date.fromisoformat(sys.argv[4]); A=json.loads((root/'assets.json').read_text()); from store import Store; S=Store(root,str(d-dt.timedelta(10)),str(d-dt.timedelta(1)),fields={g:('C',) for g in('stk','fnd','prf')},trim=False); pc={g:S.g[g].C[-1] for g in S.g}; R=read(snap); X,W=day(R,A,d,pc); print('записано бумаг',write(root,d,X,A,pc),'замечаний',len(W),W[:12])

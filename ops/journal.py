@@ -76,7 +76,9 @@ def results():
         return C[b] / O[b] - 1 if mode == 'oc' else O[b] / P[b] - 1 if mode == 'on' else ch(a + 1, b) if mode == 'cc' else (C[a] / O[a]) * (1 + ch(a + 1, b)) - 1
     for p, o in todo:
         m = MODE[o['rule']]; a, b = ix.get(o['entry']), ix.get(o['exit']); it, w, r = o['items'], [], []
-        if b is None:
+        if any(str(x) not in ix for x in cal.days(dt.date.fromisoformat(o['entry']), dt.date.fromisoformat(o['exit']))):       # в ценах дыра: итог без неё был бы неверным, ждём, пока день соберут
+            if o['exit'] < str(cal.shift(last_open(), -15)):
+                d.result(o['rule'], o['entry'], dict(x=None, deals=0, lost=len(it), items=[], note='нет цен одного из дней сделки', made=utc().isoformat(timespec='seconds'))); n += 1
             continue
         if m == 'idx':
             s = X.series(); v = lambda k, x: float(s[k][np.searchsorted(s[k + '_d'], int(np.datetime64(x).astype(int)), side='right') - 1])

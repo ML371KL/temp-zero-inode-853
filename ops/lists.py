@@ -42,8 +42,10 @@ def close_row(q, day):
 def shadow(day, R=None, row=None, ahead=11):
     """хранилище на WIN дней, строка дня day из снимка (если day ещё не записан) и ahead пустых дней вперёд; второе — номер дня day"""
     D = Store(STORE, groups=()).days; end = day - cal.D1 if R is not None else day; D = D[D <= np.datetime64(end)]; S = Store(STORE, str(D[-WIN]), str(end), fields={'prf': ('C', 'V', 'P')}); days = list(S.days); add = {}
-    if days[-1].astype(object) != (cal.shift(day, -1) if R is not None else day):
-        raise ValueError(f'в хранилище последний день {days[-1]}, а нужен {"вчерашний" if R is not None else day}')
+    if R is None and days[-1].astype(object) != day:
+        raise ValueError(f'в хранилище последний день {days[-1]}, а нужен {day}')
+    if R is not None and days[-1].astype(object) < cal.shift(day, -10):
+        raise ValueError(f'в хранилище последний день {days[-1]}: по таким ценам списки не составить')
     if R is not None:
         Q = {q['symbol']: q for q in R}; days.append(np.datetime64(day)); add = {g: np.array([(row(Q[symbol(t)], day) if symbol(t) in Q else None) or (np.nan,) * 6 for t in S.g[g].t], np.float32) for g in S.g}
     m = int(bool(add)); n = S.T + m

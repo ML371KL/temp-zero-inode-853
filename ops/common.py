@@ -51,8 +51,14 @@ def write(p, text):
     p = Path(p); p.parent.mkdir(parents=True, exist_ok=True)
     fd, t = tempfile.mkstemp(dir=p.parent, prefix='.' + p.name)
     with os.fdopen(fd, 'wb') as f:
-        f.write(text if isinstance(text, bytes) else text.encode())
+        f.write(text if isinstance(text, bytes) else text.encode()); f.flush(); os.fsync(f.fileno())
     os.chmod(t, 0o640); os.replace(t, p)
+
+
+def sweep():
+    """обрывки прошлого сбоя: черновики файла дня и недописанные входы. Зовётся до первого чтения хранилища"""
+    for p in [*STORE.glob('*.tmp.npz'), *STORE.glob('live/*.tmp.npz'), *STORE.glob('ext/.*'), *STATE.glob('nav-*.npz')]:
+        p.unlink(); log('убран обрывок', p.name)
 
 
 def dump(p, o):
@@ -66,6 +72,20 @@ def load(p, default=None):
 
 class Alarm(RuntimeError):
     """прогон выполнен, но нужен человек: код выхода 8, мост тревог назовёт причину"""
+
+
+DAYS = ('понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье')
+
+
+def daily(text):
+    """тревога, которая обязана повторяться каждый день, пока беда не прошла: канал поломок глушит повтор той же причины, а числа в ней не различает — поэтому день недели словом"""
+    return f'{text} ({DAYS[now().weekday()]})'
+
+
+def holes(n=20):
+    """торговые дни без файла за последние n: то, что панель потеряла и может собрать заново"""
+    from store import Store
+    D = {str(x) for x in Store(STORE, groups=()).days}; end = last_open(); return [d for d in cal.days(cal.shift(end, -n), end) if str(d) not in D and str(d) > min(D)]
 
 
 WARN = []                                        # мелкие отказы прогона: он идёт дальше, а в конце выходит с кодом 8

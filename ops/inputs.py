@@ -1,9 +1,9 @@
 """Недневные входы расчёта: store/ext/*. Везде только дописывание: прошлые строки не меняются.
 Удача входа запоминается днём, до которого он полон (inputs.json); по нему страница помечает отставшие правила."""
-import csv, gzip, io, json, re, urllib.error, urllib.request
+import csv, gzip, io, itertools, json, re, shutil, urllib.error, urllib.request
 from common import *
 import numpy as np
-import ext as xt
+from feed import Shut
 from yahoo import YahooError, symbol
 
 UA = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) tzi-853/1.0', 'Accept': '*/*'}
@@ -20,24 +20,46 @@ def get(u, timeout=40, tries=2):
                 raise
 
 
-def rows(name):
-    p = EXT / name; f = gzip.open(p, 'rt') if name.endswith('.gz') else open(p)
-    with f:
-        return list(csv.DictReader(f))
+def reader(name):
+    p = EXT / name; return gzip.open(p, 'rt') if name.endswith('.gz') else open(p)
+
+
+def rows(name, since=''):
+    """строки таблицы словарями, начиная с дня since: целиком в память таблицы не берём"""
+    with reader(name) as f:
+        return [r for r in csv.DictReader(f) if r['date'] >= since]
 
 
 def append(name, new, key):
-    """дописать строки, которых ещё нет (по столбцам key), и пересобрать .npz рядом, если он есть"""
+    """дописать строки, которых ещё нет (по столбцам key), и столбцы .npz рядом, если он есть. Старые строки читаются потоком, новые приписываются в конец: память не растёт с таблицей"""
     if not new:
         return 0
-    old = rows(name); cols = list(old[0]); have = {tuple(r[k] for k in key) for r in old}; add = [r for r in new if tuple(str(r[k]) for k in key) not in have]
+    lo = min(str(r['date']) for r in new); have = set()
+    with reader(name) as f:
+        r = csv.reader(f); cols = next(r); ix, d = [cols.index(k) for k in key], cols.index('date')
+        for x in r:
+            if x[d] >= lo:
+                have.add(tuple(x[i] for i in ix))
+    add = [r for r in new if tuple(str(r[k]) for k in key) not in have]
     if not add:
         return 0
-    b = io.StringIO(); w = csv.DictWriter(b, cols, restval='', extrasaction='ignore', lineterminator='\n'); w.writeheader(); w.writerows(old); w.writerows(add); t = b.getvalue().encode()
-    write(EXT / name, gzip.compress(t, 6) if name.endswith('.gz') else t)
-    if (EXT / name).with_name(name.split('.')[0] + '.npz').exists():
-        (EXT / name).with_name(name.split('.')[0] + '.npz').unlink(); xt.pack(EXT / name)
-    return len(add)
+    b = io.StringIO(); csv.DictWriter(b, cols, restval='', extrasaction='ignore', lineterminator='\n').writerows(add); t = b.getvalue().encode(); p = EXT / name; q = p.with_name('.' + name)
+    with open(p, 'rb') as f, open(q, 'wb') as g:
+        shutil.copyfileobj(f, g); g.write(gzip.compress(t, 6) if name.endswith('.gz') else t); g.flush(); os.fsync(g.fileno())      # gzip из нескольких кусков читается как один
+    os.chmod(q, 0o640); os.replace(q, p); follow(name); return len(add)
+
+
+def follow(name):
+    """догнать .npz за таблицей: прочитать только строки, которых в нём ещё нет. Те же столбцы и числа, что дал бы ext.pack, без чтения всей таблицы в память"""
+    p = EXT / (name.split('.')[0] + '.npz')
+    if not p.exists():
+        return
+    Z = dict(np.load(p)); n = len(Z['date'])
+    with reader(name) as f:
+        r = csv.reader(f); cols = next(r); new = list(itertools.islice(r, n, None))
+    for k, v in zip(cols, zip(*new)):
+        v = np.array(v) if Z[k].dtype.kind == 'U' else np.array(v, 'datetime64[D]').astype(int) if k == 'date' else np.array([float(x) if x not in ('', 'null') else np.nan for x in v], np.float32); Z[k] = np.concatenate([Z[k], v])
+    b = io.BytesIO(); np.savez_compressed(b, **Z); write(p, b.getvalue())
 
 
 # ---------- индексы Cboe, полная доходность S&P, вексель
@@ -81,7 +103,7 @@ def vx(day):
 
     def expiry(y, m):
         t = cal.third_friday(*((y + 1, 1) if m == 12 else (y, m + 1))) - dt.timedelta(30); return t if cal.is_open(t) else cal.shift(t, -1)
-    old = {(r['contract'], r['date']) for r in rows('vx.csv')}; n = 0
+    old = {(r['contract'], r['date']) for r in rows('vx.csv', str(a - dt.timedelta(60)))}; n = 0
     while n < 3:
         e = expiry(y, m)
         if e >= a:
@@ -92,7 +114,7 @@ def vx(day):
             except (OSError, ValueError, KeyError) as e_:
                 log(f'фьючерс VIX {e}:', repr(e_)[:120])
         y, m = (y, m + 1) if m < 12 else (y + 1, 1)
-    k = append('vx.csv', sorted(new, key=lambda r: (r['date'], r['contract'])), ('contract', 'date')); last = rows('vx.csv')[-1]['date']; seen('vx', last); log(f'фьючерсы VIX: +{k}, до {last}')
+    k = append('vx.csv', sorted(new, key=lambda r: (r['date'], r['contract'])), ('contract', 'date')); last = rows('vx.csv', str(a - dt.timedelta(60)))[-1]['date']; seen('vx', last); log(f'фьючерсы VIX: +{k}, до {last}')
 
 
 # ---------- даты новостей
@@ -136,27 +158,39 @@ def eve(y, day):
 
 # ---------- первый час малых бумаг: только там, где дневной минимум дошёл до цены заявки правила
 def hour(y, S, c, day, limit=250):
-    """S, c — хранилище и общие ряды; берём бумаги, чей минимум дня не выше лимита правила с запасом 1 %: на прочих сделки быть не может"""
+    """S, c — хранилище и общие ряды; берём бумаги, чей минимум дня не выше лимита правила с запасом 1 %: на прочих сделки быть не может.
+    Ответили меньше 80 % — не пишем ничего: половина списка дала бы ложное наблюдение навсегда. Правило ждёт, день повторят ночной и утренний прогоны"""
     t = S.T - 1; k = c.k
     if str(S.days[t]) != str(day):
-        return
+        raise ValueError(f'в хранилище нет дня {day}')
     A, V, P, L = [np.asarray(x, float) for x in (c.ADV[t - 1], c.VOL[t - 1], k.P[t], k.L[t])]
     with np.errstate(all='ignore'):
         u = np.flatnonzero((A >= 3e5) & (A < 1.5e7) & (P >= 5) & (V > .004) & (V < .06) & (L <= P * (1 - 2 * V) * 1.01))
-    u = u[np.argsort(-A[u])]; new, bad = [], 0
+    u = u[np.argsort(-A[u])]; m = min(len(u), limit); new, ok = [], 0; rng = '1d' if str(now().date()) == str(day) else '5d'
     for j in u[:limit]:
         try:
-            _, b, _, sp = y.chart(symbol(k.t[j]), interval='60m', rng='1d')
+            _, b, _, sp = y.chart(symbol(k.t[j]), interval='60m', rng=rng)
+        except Shut as e:
+            log(e); break
         except (YahooError, KeyError, IndexError, TypeError):
-            bad += 1; continue
-        B = [q for q in b if str(day_of(q[0])) == str(day)]; f = next((q for q in B if dt.datetime.fromtimestamp(q[0], NY).strftime('%H:%M') == '09:30'), None); r = [q for q in B if q is not f]
-        if not f or None in f[1:6] or sp:
+            continue
+        B = [q for q in b if str(day_of(q[0])) == str(day)]; ok += bool(B); f = next((q for q in B if dt.datetime.fromtimestamp(q[0], NY).strftime('%H:%M') == '09:30'), None); r = [q for q in B if q is not f]      # пустой ответ — тоже отказ: минимум дня есть, значит, бумага торговалась
+        if not f or None in f[1:6] or any(str(x) >= str(day) for x in sp):
             continue
         new.append(dict(ticker=k.t[j], date=str(day), o=round(f[1], 4), h1=round(f[2], 4), l1=round(f[3], 4), c1=round(f[4], 4), v1=round(f[5] * f[4]), l2=round(min((q[3] for q in r if q[3]), default=f[3]), 4), h2=round(max((q[2] for q in r if q[2]), default=f[2]), 4)))
-    n = append('hour.csv.gz', new, ('ticker', 'date')); log(f'первый час: подошли {len(u)}, получили {len(new)}, сбоев {bad}, +{n}')
-    if len(u) and bad > .2 * min(len(u), limit):
-        raise Alarm(f'часовые бары: {bad} сбоев из {min(len(u), limit)}')
-    seen('hour', day)
+    log(f'первый час {day}: подошли {m}, ответили {ok}, с первым часом {len(new)}')
+    if ok < .8 * m:
+        raise Alarm(f'часовые бары за {day}: ответили {ok} бумаг из {m}, «ловушки» ждут')
+    append('hour.csv.gz', new, ('ticker', 'date')); seen('hour', day)
+
+
+def hours(y, back=4):
+    """первый час всех дней, которых ещё нет, не дальше четырёх торговых дней назад: старше часовых баров уже не отдают"""
+    from store import Store
+    from ctx import Ctx
+    D = Store(STORE, groups=()).days; lim = str(cal.shift(last_open(), -back))
+    for d in [str(x) for x in D[-back - 1:] if str(x) > (seen('hour') or '') and str(x) >= lim]:
+        S = Store(STORE, str(D[max(0, len(D[D <= np.datetime64(d)]) - 140)]), d, groups=('stk', 'fnd')); hour(y, S, Ctx(S), d); del S
 
 
 # ---------- покупки инсайдеров: открытые данные панели 840
@@ -184,7 +218,7 @@ def ins_rows(feed, taken, prev, days, assets, bad=()):
 def insiders(day):
     """подачи торгового дня day: в таблицу — один раз, когда лента 840 уже собрана после этого дня. Возвращает, есть ли день"""
     from store import Store
-    have = rows('ins.csv'); last = have[-1]['date']
+    have = rows('ins.csv', '2024'); last = have[-1]['date']
     if last >= str(day):
         return True
     q = json.loads(get(SITE840 + 'feed.json', 90)); m = json.loads(get(SITE840 + 'morning.json'))
@@ -194,7 +228,7 @@ def insiders(day):
     for x in q:
         x['t'] = al.get(x['t'], x['t'])
     taken = {z['date']: [r['t'].replace('-', '.') for r in z['rows'] if r['main']][:3] for z in m['days']}      # бот берёт первые три строки основного списка; точных тикеров его сделок в открытых данных нет
-    prev = {r['ticker']: r['date'] for r in have if r['date'] >= '2024-01-02'}; A = load(STORE / 'assets.json')['stk']; bad = {r['ticker'] for r in have if r['bad'] == '1' and r['date'] >= '2024'}; new = [r for r in ins_rows([x for x in q if last < x['fdate'] <= str(day)], taken, prev, D, A, bad) if last < r['date'] <= str(day)]
+    prev = {r['ticker']: r['date'] for r in have if r['date'] >= '2024-01-02'}; A = load(STORE / 'assets.json')['stk']; bad = {r['ticker'] for r in have if r['bad'] == '1'}; new = [r for r in ins_rows([x for x in q if last < x['fdate'] <= str(day)], taken, prev, D, A, bad) if last < r['date'] <= str(day)]
     k = append('ins.csv', new, ('ticker', 'date')); seen('ins', day); log(f'покупки инсайдеров: +{k}, до {day}'); return True
 
 
@@ -224,7 +258,7 @@ def reaction(ts):
 def earn(day):
     """отчёты с днём реакции day: по времени отчёта, которое Yahoo называл до самого отчёта"""
     A = {symbol(t): t for t in load(STORE / 'assets.json')['stk']['t']}; new = []; prev = {}
-    for r in rows('earn.csv')[-40000:]:
+    for r in rows('earn.csv', str(dt.date.fromisoformat(str(day)) - dt.timedelta(60))):
         prev[r['ticker']] = r['date']
     for s, h in load(STATE / 'sched.json', {}).items():
         for ts, said in h:
