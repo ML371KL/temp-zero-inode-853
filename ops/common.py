@@ -74,6 +74,10 @@ class Alarm(RuntimeError):
     """прогон выполнен, но нужен человек: код выхода 8, мост тревог назовёт причину"""
 
 
+class Broken(RuntimeError):
+    """данные не сошлись сами с собой: красная тревога, код выхода 1"""
+
+
 DAYS = ('понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье')
 
 
@@ -103,3 +107,23 @@ def seen(name, day=None):
     if str(day) > z.get(name, ''):
         z[name] = str(day); dump(p, z)
     return z[name]
+
+
+def done(day, step, mark=False):
+    """сделан ли шаг за день day; mark — отметить. Для шагов, которые повторять нельзя"""
+    p = STATE / 'steps.json'; z = load(p, {}); L = z.setdefault(str(day), [])
+    if mark and step not in L:
+        L.append(step); dump(p, dict(sorted(z.items())[-40:]))
+    return step in L
+
+
+# ---------- разовые закрытия биржи: траур, ураган. Календарь движка входит в отпечаток правил, поэтому новые даты живут здесь и добавляются при запуске
+def closures(day=None):
+    """day — запомнить ещё одно закрытие (его нашла сборка потерянных дней)"""
+    p = STATE / 'closures.json'; L = load(p, [])
+    if day and str(day) not in L:
+        L.append(str(day)); dump(p, sorted(L))
+    cal.EXTRA |= {dt.date.fromisoformat(d) for d in L + load(CODE / 'ops/closures.json', [])}
+
+
+closures()

@@ -34,6 +34,8 @@ def push(branch, fill, message):
             if not git('status', '--porcelain', cwd=p):
                 return False
             git('commit', '-q', '-m', message, cwd=p); git('push', '-q', 'origin', f'HEAD:{branch}', cwd=p); return True
+        except Broken:                             # данные не сошлись — повторять нечего
+            raise
         except RuntimeError as e:
             log(f'публикация {branch}, попытка {n + 1}: {e}')
             if n == 2:
@@ -91,7 +93,8 @@ def build(out=None, diary=None, with_ref=True):
     keep = ('weekly', 'months', 'last', 'trades', 'states', 'be')
     S = {r['id']: {k: v for k, v in load(out / f"sig/{r['id']}.json").items() if k in keep} for r in P['rules']}
     late, dead = no_data(P, S); notes = {r: WHY[i] for r, i in RULE_INPUT.items() if i in WHY and r in late}
-    o = dict(v=1, at=utc().isoformat(timespec='seconds').replace('+00:00', 'Z'), panel=P, sig=S, ref=ref840() if with_ref else None, diary=diary or dict(rows=[], count={}), late=late, nodata=dead, notes=notes, stale=P['asof'] < str(cal.shift(last_open(), -1)), closed=closed(P['asof']))
+    due = close_time(last_open()) + dt.timedelta(hours=5); fresh = P['asof'] >= str(last_open() if now() > due else cal.shift(last_open(), -1)); at = utc() if fresh else (close_time(dt.date.fromisoformat(P['asof'])) + dt.timedelta(hours=2.5)).astimezone(dt.timezone.utc)      # по этому времени сторож судит, жива ли панель: публикация старых данных её не оживляет
+    o = dict(v=1, at=at.isoformat(timespec='seconds').replace('+00:00', 'Z'), panel=P, sig=S, ref=ref840() if with_ref else None, diary=diary or dict(rows=[], count={}), late=late, nodata=dead, notes=notes, stale=P['asof'] < str(cal.shift(last_open(), -1)), closed=closed(P['asof']))
     json.dumps(o, allow_nan=False)                # NaN страница не прочтёт
     return o
 

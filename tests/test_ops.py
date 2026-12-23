@@ -130,13 +130,13 @@ class Cost(unittest.TestCase):
 
 class Journal(unittest.TestCase):
     def setUp(self):
-        shutil.rmtree(DIARY, ignore_errors=True); self.st = Diary.stamp; Diary.stamp = lambda s, p: []; self.push = publish.push; self.box = TMP / 'open'; shutil.rmtree(self.box, ignore_errors=True); self.box.mkdir(); publish.push = lambda b, fill, m: fill(self.box)
+        shutil.rmtree(DIARY, ignore_errors=True); (STATE / 'inputs.json').unlink(missing_ok=True); self.st = Diary.stamp; Diary.stamp = lambda s, p: []; self.push = publish.push; self.box = TMP / 'open'; shutil.rmtree(self.box, ignore_errors=True); self.box.mkdir(); publish.push = lambda b, fill, m: fill(self.box)
 
     def tearDown(self):
         Diary.stamp = self.st; publish.push = self.push
 
     def test_lists_hidden_until_exit(self):
-        journal.record('closing', DAY, dict(adr=[['S000', 1, 3000, .01], ['S007', -1, 3000, .01]], turn=[]), dict(adr=LAST, turn=LAST)); journal.record('closing', LAST, dict(adr=[['S014', 1, 3000, .01]]), dict(adr='2026-12-22')); self.assertEqual(journal.results(), 1); journal.publish()
+        journal.record('closing', DAY, dict(adr=[['S000', 1, 3000, .01], ['S007', -1, 3000, .01]], turn=[]), dict(adr=LAST, turn=LAST)); journal.record('closing', LAST, dict(adr=[['S014', 1, 3000, .01]]), dict(adr='2026-12-22')); self.assertEqual(journal.results(), 0); seen('open', LAST); self.assertEqual(journal.results(), 1); journal.publish()
         self.assertTrue((self.box / f'{DAY}/adr.json').exists() and (self.box / f'{DAY}/adr.result.json').exists()); self.assertFalse((self.box / f'{LAST}/adr.json').exists()); t = ''.join(p.read_text() for p in self.box.rglob('*') if p.is_file()); self.assertNotIn('S014', t); self.assertIn('S000', t)
         r = load(DIARY / f'{DAY}/adr.result.json'); S = Store(STORE, str(LAST), str(LAST)); G = S.g['stk']; m = [float(G.O[0, G.ix[t]] / G.P[0, G.ix[t]] - 1) for t in ('S000', 'S007')]; self.assertAlmostEqual(r['x'], (m[0] - m[1]) / 2, 5); P = journal.page(); self.assertEqual(len(P['rows']), 2); self.assertNotIn('S014', json.dumps(P)); self.assertEqual(journal.results(), 0)
 
@@ -144,7 +144,7 @@ class Journal(unittest.TestCase):
         a = dict(adr=[['S000', 1, 1, None]]); self.assertEqual(journal.record('closing', DAY, a, dict(adr=LAST)), 1); self.assertEqual(journal.record('closing', DAY, a, dict(adr=LAST)), 0); o = json.loads((DIARY / f'{DAY}/adr.json').read_text()); self.assertEqual(len(o['inputs']['соль']), 32); self.assertEqual(o['cutoff'], '2026-12-18T15:50:00-05:00'); self.assertEqual(journal.cutoff('closing', '2026-12-24'), '2026-12-24T12:50:00-05:00')
 
     def test_missed(self):
-        dump(STATE / 'start.json', dict(diary='2026-12-01')); (STATE / 'missed.json').unlink(missing_ok=True); journal.record('morning', DAY, dict(peers=[['S000', 1, 1, None]], ins=[], report=[], ssr=[], gaps=[], traps=[]), dict(peers=DAY)); journal.missed(DAY); z = load(STATE / 'missed.json'); self.assertFalse(any(k.endswith('peers') or k.endswith('|ssr') for k in z)); self.assertIn(f'{DAY}|adr', z)
+        dump(STATE / 'start.json', dict(diary=str(DAY))); (STATE / 'missed.json').unlink(missing_ok=True); journal.record('morning', DAY, dict(peers=[['S000', 1, 1, None]], ins=[], report=[], ssr=[], gaps=[], traps=[]), dict(peers=DAY)); journal.missed(DAY); z = load(STATE / 'missed.json'); self.assertFalse(any(k.endswith('peers') or k.endswith('|ssr') for k in z)); self.assertIn(f'{DAY}|adr', z)
 
     def test_broken_chain_stops_publication(self):
         journal.record('closing', DAY, dict(adr=[['S000', 1, 1, None]]), dict(adr=LAST)); p = DIARY / f'{DAY}/adr.json'; p.write_bytes(p.read_bytes().replace(b'S000', b'S001'))
