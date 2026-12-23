@@ -28,6 +28,14 @@ def quotes(day, pre=False):
     return q(day, pre)
 
 
+def snap(R, day, name):
+    """снимок на диске, каким его оставил бы прогон: name — ЧЧММ-метка"""
+    SNAP.mkdir(exist_ok=True); p = SNAP / f'{day}-{name}.jsonl.gz'
+    with gzip.open(p, 'wt') as f:
+        f.writelines(json.dumps(q) + '\n' for q in R)
+    return p
+
+
 class Net(feed.Relay):
     """посредник с заданными отказами: down — что отвечать на ряды, nav — молчат ли стоимости активов"""
     def __init__(s, R=(), down=None, nav=True):
@@ -44,11 +52,11 @@ class Net(feed.Relay):
 
 class Case(unittest.TestCase):
     def setUp(self):
-        WARN.clear(); os.environ['S853_NOW'] = '2026-12-21T18:40'; [(STATE / n).unlink(missing_ok=True) for n in ('inputs.json', 'gone.json', 'alias.json')]
+        WARN.clear(); os.environ['S853_NOW'] = '2026-12-21T18:40'; [(STATE / n).unlink(missing_ok=True) for n in ('inputs.json', 'gone.json', 'alias.json', 'opens.json', 'opens.jsonl', 'steps.json')]
         self.client = feed.client; self.hist = (STORE / 'hist/2026.npz').read_bytes()
 
     def tearDown(self):
-        feed.client = self.client; (STORE / 'hist/2026.npz').write_bytes(self.hist); shutil.rmtree(STORE / 'live'); (STORE / 'live').mkdir(); os.environ['S853_NOW'] = '2026-12-21T18:40'; WARN.clear()
+        feed.client = self.client; shutil.rmtree(SNAP, ignore_errors=True); (STORE / 'hist/2026.npz').write_bytes(self.hist); shutil.rmtree(STORE / 'live'); (STORE / 'live').mkdir(); os.environ['S853_NOW'] = '2026-12-21T18:40'; WARN.clear()
 
     def drop(self, *days):
         """убрать дни из истории: дальше они приходят файлами дня или теряются"""
@@ -127,7 +135,7 @@ class Lost(Case):
         D, L, full = quotes(DAY), quotes(LAST), {f.name: f.read_text() for f in (OUT / 'obs').glob('*.csv')}; o = STATE / 'gap'; shutil.rmtree(o, ignore_errors=True); shutil.copytree(OUT, o)
         for f in (o / 'obs').glob('*.csv'):
             f.write_text('\n'.join(x for x in f.read_text().split('\n') if x[:10] < str(DAY) or x[:4] == 'date') + '\n')
-        [seen(k, LAST) for k in ('cboe', 'eve', 'vx', 'ins', 'hour', 'open')]; self.drop(*DAYS2); self.assertTrue(ingest.day_file(L, LAST)); self.assertTrue(any('пропущено дней: 1 (2026-12-18)' in w for w in WARN)); self.assertEqual(holes(), [DAY]); P = self.calc(o); self.assertEqual(P['asof'], str(LAST)); self.assertEqual({k: self.obs(o, k)[-1][:10] for k in ('peers', 'adr', 'funds', 'cef')}, {k: max(x[:10] for x in full[f'{k}.csv'].split('\n')[1:] if '2' <= x[:10] < str(DAY)) for k in ('peers', 'adr', 'funds', 'cef')})      # день после дыры ждёт: отбор шёл бы по позавчерашним ценам
+        [seen(k, LAST) for k in ('cboe', 'eve', 'vx', 'ins', 'hour')]; [sure(d, 'тест') for d in DAYS2]; self.drop(*DAYS2); self.assertTrue(ingest.day_file(L, LAST)); self.assertTrue(any('пропущено дней: 1 (2026-12-18)' in w for w in WARN)); self.assertEqual(holes(), [DAY]); P = self.calc(o); self.assertEqual(P['asof'], str(LAST)); self.assertEqual({k: self.obs(o, k)[-1][:10] for k in ('peers', 'adr', 'funds', 'cef')}, {k: max(x[:10] for x in full[f'{k}.csv'].split('\n')[1:] if '2' <= x[:10] < str(DAY)) for k in ('peers', 'adr', 'funds', 'cef')})      # день после дыры ждёт: отбор шёл бы по позавчерашним ценам
         os.environ['S853_NOW'] = '2026-12-22T09:20'; self.assertTrue(lists.morning(dt.date(2026, 12, 22), [{**q, 'regularMarketTime': q['regularMarketTime'], 'preMarketTime': None} for q in L])); os.environ['S853_NOW'] = '2026-12-21T18:40'
         self.assertTrue(ingest.day_file(D, DAY)); self.assertEqual(holes(), []); self.calc(o)
         for f in full:
@@ -136,12 +144,12 @@ class Lost(Case):
 
     def test_day_without_net_asset_values(self):
         """стоимость активов не пришла вовсе: наблюдение «дешёвых фондов» по ней не пишется; ряды её дали — записано то же, что без сбоя"""
-        o = STATE / 'nav'; shutil.rmtree(o, ignore_errors=True); shutil.copytree(OUT, o); W = [cal.shift(LAST, -k) for k in (3, 2, 1, 0)]; full = self.obs(o, 'cef'); true = dict(zip(W, Store(STORE, str(W[0]), trim=False).g['fnd'].N.copy())); keep = true[W[0]]; R = [[q for q in quotes(d) if q['quoteType'] != 'MUTUALFUND'] for d in W]; f = o / 'obs/cef.csv'; f.write_text('\n'.join(x for x in f.read_text().split('\n') if x[:10] < str(W[0]) or x[:4] == 'date') + '\n'); self.drop(*W); [seen(k, LAST) for k in ('cboe', 'eve', 'vx', 'ins', 'hour')]; seen('open', W[2])
+        o = STATE / 'nav'; shutil.rmtree(o, ignore_errors=True); shutil.copytree(OUT, o); W = [cal.shift(LAST, -k) for k in (3, 2, 1, 0)]; full = self.obs(o, 'cef'); true = dict(zip(W, Store(STORE, str(W[0]), trim=False).g['fnd'].N.copy())); keep = true[W[0]]; R = [[q for q in quotes(d) if q['quoteType'] != 'MUTUALFUND'] for d in W]; f = o / 'obs/cef.csv'; f.write_text('\n'.join(x for x in f.read_text().split('\n') if x[:10] < str(W[0]) or x[:4] == 'date') + '\n'); self.drop(*W); [seen(k, LAST) for k in ('cboe', 'eve', 'vx', 'ins', 'hour')]; [sure(d, 'тест') for d in W[:3]]
         for d, q in zip(W, R):
             os.environ['S853_NOW'] = f'{d}T18:40'; ingest.day_file(q, d)
         for d in W[1:]:
             ingest.amend(d, lambda X, d=d: X.update(fnd_N=true[d]))
-        self.assertEqual(ingest.nav_holes(), [W[0]]); self.calc(o); self.assertEqual(load(o / 'sig/cef.json')['last'][0][0], str(LAST)); self.assertLess(self.obs(o, 'cef')[-1][:10], str(LAST)); seen('open', LAST); self.calc(o); self.assertNotIn(str(W[2]), {x[:10] for x in self.obs(o, 'cef')}); self.assertIn(str(W[3]), {x[:10] for x in self.obs(o, 'cef')}); A = load(STORE / 'assets.json')['fnd']['t']
+        self.assertEqual(ingest.nav_holes(), [W[0]]); self.calc(o); self.assertEqual(load(o / 'sig/cef.json')['last'][0][0], str(LAST)); self.assertLess(self.obs(o, 'cef')[-1][:10], str(LAST)); sure(LAST, 'тест'); self.calc(o); self.assertNotIn(str(W[2]), {x[:10] for x in self.obs(o, 'cef')}); self.assertIn(str(W[3]), {x[:10] for x in self.obs(o, 'cef')}); A = load(STORE / 'assets.json')['fnd']['t']
 
         class Y:
             def chart(s, sym, **k):

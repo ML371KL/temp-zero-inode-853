@@ -109,6 +109,19 @@ def seen(name, day=None):
     return z[name]
 
 
+def sure(day=None, how=None):
+    """дни, чьи открытия подтверждены: {день: откуда}; day и how — подтвердить ещё один. Дня здесь нет — в его файле дневные открытия Yahoo, у NASDAQ часть их неверна"""
+    p = STATE / 'opens.json'; z = load(p, {})
+    if day:
+        z[str(day)] = how; dump(p, dict(sorted(z.items())))
+    return z
+
+
+def unsure(n=20):
+    """записанные дни с неподтверждёнными открытиями, не старше n торговых: их наблюдения и итоги сделок ждут"""
+    z = sure(); lim = str(cal.shift(last_open(), -n)); return [dt.date.fromisoformat(p.stem) for p in sorted((STORE / 'live').glob('????-??-??.npz')) if p.stem >= lim and p.stem not in z]
+
+
 def done(day, step, mark=False):
     """сделан ли шаг за день day; mark — отметить. Для шагов, которые повторять нельзя"""
     p = STATE / 'steps.json'; z = load(p, {}); L = z.setdefault(str(day), [])

@@ -1,8 +1,9 @@
-"""Файл дня: снимок после закрытия → store/live/ГГГГ-ММ-ДД.npz. Записанные цены не меняются; в тот же прогон, до расчёта, выбрасываются подозрительные открытия, позже дописывается пустая стоимость активов фондов (она выходит вечером или утром)."""
+"""Файл дня: снимок после закрытия → store/live/ГГГГ-ММ-ДД.npz. Записанные цены не меняются, кроме двух мест: открытия берутся из отдельного снимка вскоре после закрытия (final_open),
+подозрительные выбрасываются — и то и другое до расчёта; пустая стоимость активов фондов дописывается позже (она выходит вечером или утром)."""
 import re
 from common import *
 import numpy as np
-import collect as co
+import collect as co, feed
 from store import Store
 from feed import Shut, ask
 from yahoo import YahooError, symbol
@@ -44,7 +45,7 @@ def day_file(R, day, client=None):
     if gap:
         warn(f'перед {day} пропущено дней: {len(gap)} ({", ".join(map(str, gap[:5]))}) — считаю дальше с пропуском')
     if client:
-        check_open(day, X, A, client)
+        opens(day, R); check_open(day, dict(np.load(p)), A, client)
     if len(far) > .01 * n and (STORE / f'live/{last}.npz').exists():        # первый день после истории: у истории другой источник закрытий и цены до осенних сплитов, расхождения ожидаемы
         warn(f'вчерашнее закрытие разошлось у {len(far)} бумаг из {n}')
     return True
@@ -100,9 +101,31 @@ def check_open(day, X, A, y, limit=40):
     log(f'подозрительных открытий {len(u)}, проверено {n}, выброшено {len(bad)} {[A["stk"]["t"][j] for j in bad[:8]]}'); return [A['stk']['t'][j] for j in bad]
 
 
-def final_open(R, day):
-    """окончательные открытия дня: вечером Yahoo на несколько часов подменяет часть из них, к утру возвращает. До этой поправки наблюдения и итоги дня в дневник не пишутся.
-    Выброшенное вечером открытие возвращается, только если разрыв перестал быть подозрительным"""
+NQ, MOVED = ('NMS', 'NGM', 'NCM'), (.05, .5)       # биржа NASDAQ у Yahoo; у какой доли её бумаг окончательное открытие отличается от дневного: 22.12.2026 — у 16,8 %, у прочих бирж — ни у одной
+
+
+def doubt(R, day):
+    """почему снимку нельзя верить как окончательным открытиям дня; пусто — можно. Днём и поздним вечером Yahoo показывает у NASDAQ первую сделку, вскоре после закрытия — открытие биржи, без всякой пометки.
+    Узнаём по самим ценам: верный снимок расходится с дневным (15:40, а нет его — с файлом дня) у заметной доли бумаг, подменённый — ни у одной"""
+    f = lambda Q: {q['symbol']: q['regularMarketOpen'] for q in Q if q.get('regularMarketOpen') and day_of(q.get('regularMarketTime') or 0) == day}
+    p, z = feed.latest('last', day), STORE / f'live/{day}.npz'; new = f(R)
+    if p:
+        L = feed.read(p); nq = {q['symbol'] for q in L if q.get('exchange') in NQ}; old = {s: o for s, o in f(L).items() if s in nq}
+    elif z.exists():
+        A = load(STORE / 'assets.json')['stk']; old = {symbol(t): float(o) for t, x, o in zip(A['t'], A['ex'], np.load(z)['stk_O']) if x == 'NASDAQ' and np.isfinite(o)}
+    else:
+        log('сверить открытия пока не с чем: ни снимка до закрытия, ни файла дня'); return ''
+    both = [s for s in old if s in new]; m = len(old); k = float(np.mean([abs(new[s] / old[s] - 1) > 1e-4 for s in both])) if both else 0.
+    log(f'открытия NASDAQ {day}: бумаг {len(both)} из {m}, отличаются от дневных у {k:.1%}')
+    return f'снимок неполный, бумаг NASDAQ {len(both)} из {m}' if len(both) < max(.9 * m, 1) else 'Yahoo показывает дневные открытия' if k < MOVED[0] else f'открытия сменились у {k:.0%} бумаг' if k > MOVED[1] else ''
+
+
+def final_open(R, day, how='снимок'):
+    """окончательные открытия дня из снимка R — в файл дня. До этой поправки наблюдения и итоги дня в дневник не пишутся. Возвращает, почему снимок не годится, или пусто.
+    Выброшенное открытие возвращается, только если разрыв перестал быть подозрительным"""
+    why = doubt(R, day)
+    if why:
+        log(f'открытия {day}, {how}: {why}'); return why
     A = load(STORE / 'assets.json'); Q = {q['symbol']: q for q in R}; Z = dict(np.load(STORE / f'live/{day}.npz')); n = big = 0; w = []
     for g in GR:
         O, H, L, P = [Z[f'{g}_{f}'] for f in 'OHLP']
@@ -115,7 +138,18 @@ def final_open(R, day):
                 w.append(t)
     if n:
         amend(day, lambda X: X.update({f'{g}_O': Z[f'{g}_O'] for g in GR}))
-    log(f'открытия {day}: поправлено {n}, из них больше чем на 0,2 % — {big} {w[:8]}'); seen('open', day)
+    log(f'открытия {day}, {how}: поправлено {n}, из них больше чем на 0,2 % — {big} {w[:8]}'); sure(day, how); return ''
+
+
+def opens(day, R=None):
+    """подтвердить открытия дня: снимком вскоре после закрытия, а не вышло — снимком этого прогона (вдруг Yahoo показал верные позже). Пусто — подтверждены, иначе — почему нет"""
+    p = feed.latest('open', day); why = []
+    for how, Q in ((p and f'снимок {p.name[11:13]}:{p.name[13:15]}', p and feed.read(p)), (f'снимок {now():%H:%M}', R)):
+        w = final_open(Q, day, how) if Q else None
+        if w == '':
+            return ''
+        why += [w] if w else []
+    return why[0] if p and why else 'снимка вскоре после закрытия нет'
 
 
 def fill_nav(R):
@@ -204,7 +238,8 @@ def verify(R, day):
 
 
 def etalon(y, day, k=150):
-    """сверка файла дня с рядами Yahoo по одной бумаге. Делается наутро: вечером ряд и котировка — один и тот же ответ, и сверка всегда сходится. Открытие или закрытие совпало меньше чем у 95 % — тревога"""
+    """сверка файла дня с рядами Yahoo по одной бумаге. Делается через утро: вечером ряд и котировка — один и тот же ответ, а назавтра до полудня места этого дня в рядах ещё пусты.
+    Тревога — закрытие совпало меньше чем у 95 % бумаг или открытие ушло дальше 0,2 % больше чем у 7 %: у верного снимка таких 3 %, у подменённого — 11 %"""
     S = Store(STORE, str(day), str(day), fields={g: ('O', 'C') for g in GR}, trim=False); G = S.g['stk']; u = np.flatnonzero(np.isfinite(G.C[-1])); rg = np.random.default_rng(int(str(day).replace('-', ''))); o = []
     for i in rg.choice(u, min(k, len(u)), replace=False):
         try:
@@ -218,7 +253,7 @@ def etalon(y, day, k=150):
             o.append((G.t[i], round((float(G.C[-1, i]) / q[4] - 1) * 1e4, 1), round((float(G.O[-1, i]) / q[1] - 1) * 1e4, 1) if q[1] and np.isfinite(G.O[-1, i]) else None))
     if len(o) < 40:
         raise Alarm(f'сверка файла дня с рядами не состоялась: ответили {len(o)} бумаг из {k}')
-    ok = lambda j: round(float(np.mean([abs(x[j]) <= 1 for x in o if x[j] is not None])), 4); p = STATE / 'etalon.json'; z = load(p, {}); w = dt.datetime.fromtimestamp((STORE / f'live/{day}.npz').stat().st_mtime, NY)
-    z[str(day)] = dict(written=f'{w:%Y-%m-%d %H:%M}', n=len(o), close1=ok(1), open1=ok(2), worst=sorted(o, key=lambda x: -max(abs(x[1]), abs(x[2] or 0)))[:5]); dump(p, dict(sorted(z.items())[-250:])); log('сверка с рядами по одной бумаге:', z[str(day)])
-    if min(ok(1), ok(2)) < .95:
-        raise Alarm(f'файл дня {day} разошёлся с рядами: закрытий совпало {ok(1):.0%}, открытий {ok(2):.0%}')
+    ok = lambda j, d=1: round(float(np.mean([abs(x[j]) <= d for x in o if x[j] is not None])), 4); p = STATE / 'etalon.json'; z = load(p, {}); w = dt.datetime.fromtimestamp((STORE / f'live/{day}.npz').stat().st_mtime, NY)
+    z[str(day)] = dict(written=f'{w:%Y-%m-%d %H:%M}', n=len(o), close1=ok(1), open1=ok(2), open20=ok(2, 20), opens=sure().get(str(day)), worst=sorted(o, key=lambda x: -max(abs(x[1]), abs(x[2] or 0)))[:5]); dump(p, dict(sorted(z.items())[-250:])); log('сверка с рядами по одной бумаге:', z[str(day)])
+    if ok(1) < .95 or ok(2, 20) < .93:
+        raise Alarm(f'файл дня {day} разошёлся с рядами: закрытий совпало {ok(1):.0%}, открытий ближе 0,2 % — {ok(2, 20):.0%}')

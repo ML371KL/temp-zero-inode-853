@@ -125,12 +125,12 @@ class Steps(Case):
         publish.push = dead; self.assertEqual(run.main('close'), 8); self.assertTrue(list((DIARY / str(LAST)).glob('*.json')))
 
     def test_evening_opens_are_provisional(self):
-        """вечером Yahoo подменил открытия: на странице день есть, в дневник наблюдений он идёт только утром, с настоящими открытиями; выброшенное открытие само не возвращается"""
+        """вечером Yahoo подменил открытия: на странице день есть, в дневник наблюдений он идёт только с подтверждёнными открытиями; выброшенное открытие само не возвращается"""
         true = tf.quotes(DAY); full = {k: (OUT / f'obs/{k}.csv').read_text().split('\n') for k in ('peers', 'adr')}; self.quiet(); self.drop(DAY, LAST); os.environ['S853_NOW'] = f'{DAY}T18:40'; R = json.loads(json.dumps(true)); O = 'regularMarketOpen'
         for q in R[::3]:
             if q.get(O):
                 q[O] = min(max(q[O] * 1.004, q['regularMarketDayLow']), q['regularMarketDayHigh'])
-        ingest.day_file(R, DAY); ingest.amend(DAY, lambda Z: Z['stk_O'].__setitem__(5, np.nan)); P = run.calc(); self.assertEqual(P['asof'], str(DAY)); last = lambda k: (OUT / f'obs/{k}.csv').read_text().split('\n')[-2]; self.assertLess(last('peers')[:10], str(DAY)); self.assertEqual(load(OUT / 'sig/peers.json')['last'][0][0], str(DAY))
+        tf.snap(R, DAY, '1540-last'); ingest.day_file(R, DAY); ingest.amend(DAY, lambda Z: Z['stk_O'].__setitem__(5, np.nan)); P = run.calc(); self.assertEqual(P['asof'], str(DAY)); last = lambda k: (OUT / f'obs/{k}.csv').read_text().split('\n')[-2]; self.assertLess(last('peers')[:10], str(DAY)); self.assertEqual(load(OUT / 'sig/peers.json')['last'][0][0], str(DAY))
         os.environ['S853_NOW'] = '2026-12-21T08:30'; big = json.loads(json.dumps(true)); q = next(q for q in big if q['symbol'] == 'S005'); q.update({O: q['regularMarketPreviousClose'] * 1.3, 'regularMarketDayHigh': 1e6}); ingest.amend(DAY, lambda Z: Z['stk_H'].__setitem__(5, 1e6)); ingest.final_open(big, DAY); x = np.load(STORE / f'live/{DAY}.npz'); self.assertTrue(np.isnan(x['stk_O'][5])); ingest.final_open(true, DAY); x = np.load(STORE / f'live/{DAY}.npz'); ref = {q['symbol']: q.get(O) for q in true}; np.testing.assert_allclose(x['stk_O'][:20], [ref[f'S{i:03d}'] for i in range(20)], rtol=1e-6); run.calc()
         for k in full:
             self.assertEqual(last(k), next(x for x in full[k] if x[:10] == str(DAY)), k)

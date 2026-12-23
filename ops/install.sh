@@ -42,7 +42,7 @@ install -d -m 755 "$UD/$ME@.service.d"; printf '[Service]\nIPAddressDeny=%s\n' "
 systemd-analyze verify "$UD/$ME@morning.service" 2>&1 | grep -i "$ME" || true
 systemctl daemon-reload
 deny=" $(systemctl show -P IPAddressDeny "$ME@close.service") "; for a in $own; do [[ $deny == *" $a "* ]] || { echo "адрес машины $a не попал в запрет: $deny"; exit 1; }; done; say "юнитам закрыто адресов: $(wc -w <<<"$deny"), из них своих: $(wc -w <<<"$own")"
-for t in morning closing close night check weekly monthly; do systemctl enable -q --now $ME-$t.timer; done
+for t in morning closing opens close night check weekly monthly; do systemctl enable -q --now $ME-$t.timer; done
 { free -m; systemctl list-timers --all --no-pager; } > "$LOG/after-$T.txt"
 say 'пропавшие таймеры (должно быть пусто):'; diff <(grep -o '[a-zA-Z0-9@._-]*\.timer' "$LOG/before-$T.txt" | sort -u) <(grep -o '[a-zA-Z0-9@._-]*\.timer' "$LOG/after-$T.txt" | sort -u) | grep '^<' || true
 systemctl list-timers --no-pager "$ME*"

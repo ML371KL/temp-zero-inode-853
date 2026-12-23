@@ -11,6 +11,7 @@ from ext import Ext
 
 NAME = {r[0]: r[3] for r in ru.R}; K = json.loads((CODE / 'engine/rules.json').read_text())
 MODE = dict(peers='oc', ins='oc', report='oc', ssr='oc', gaps='oc', traps='lim', hot_s='oc', vix='oc', adr='on', hot_n='on', news='on', cef='cc', funds='cc', rebal='cc', turn='cc', bonds='cc', prefs='cc', exdiv='cc', s1a='cc', flow='ocn', ibit='eve', weekend='idx')
+OPENS = ('oc', 'on', 'lim', 'ocn')                # ход считается от открытия или до него
 FEW = 'неполный снимок'                           # пометка в записи: котировок было меньше 90 %
 IWM = ('peers', 'ins', 'report', 'ssr', 'gaps', 'traps', 'hot_s', 'hot_n', 'exdiv', 's1a')      # правила, чей ход меряется против рынка малых
 
@@ -84,7 +85,7 @@ def results():
     d = book(); D = [str(x) for x in Store(STORE, groups=()).days]; last = D[-1]; old = {r['f'] for r in d.lines()}; todo = [(p, o) for p, o in records(d) if o['items'] and o['exit'] <= last and f'{p.parent.name}/{p.stem}.result.json' not in old]
     if not todo:
         return 0
-    first = min(o['entry'] for _, o in todo); S = Store(STORE, D[max(0, D.index(first) - 2)] if first in D else first, last, trim=False); T = {t: (g, i) for g in ('prf', 'fnd', 'stk') for i, t in enumerate(S.g[g].t)}; ix = {str(x): i for i, x in enumerate(S.days)}; X = Ext(STORE); n = 0
+    raw = {str(x) for x in unsure(60)}; first = min(o['entry'] for _, o in todo); S = Store(STORE, D[max(0, D.index(first) - 2)] if first in D else first, last, trim=False); T = {t: (g, i) for g in ('prf', 'fnd', 'stk') for i, t in enumerate(S.g[g].t)}; ix = {str(x): i for i, x in enumerate(S.days)}; X = Ext(STORE); n = 0
 
     def move(t, mode, a, b):
         if t not in T:
@@ -93,11 +94,10 @@ def results():
         return C[b] / O[b] - 1 if mode == 'oc' else O[b] / P[b] - 1 if mode == 'on' else ch(a + 1, b) if mode == 'cc' else (C[a] / O[a]) * (1 + ch(a + 1, b)) - 1
     for p, o in todo:
         m = MODE[o['rule']]; a, b = ix.get(o['entry']), ix.get(o['exit']); it, w, r = o['items'], [], []
-        if m in ('oc', 'on', 'lim', 'ocn') and last in (o['entry'], o['exit']) and (seen('open') or '') < last:       # открытия последнего дня проверит утренний прогон
-            continue
-        if a is None or b is None or any(str(x) not in ix for x in cal.days(dt.date.fromisoformat(o['entry']), dt.date.fromisoformat(o['exit']))):       # в ценах дыра: итог без неё был бы неверным, ждём, пока день соберут
+        gap = a is None or b is None or any(str(x) not in ix for x in cal.days(dt.date.fromisoformat(o['entry']), dt.date.fromisoformat(o['exit'])))
+        if gap or m in OPENS and raw & {o['entry'], o['exit']}:       # дня нет или его открытия не подтверждены: итог был бы неверным, ждём, пока их соберут
             if o['exit'] < str(cal.shift(last_open(), -15)):
-                d.result(o['rule'], o['entry'], dict(x=None, deals=0, lost=len(it), items=[], note='нет цен одного из дней сделки: день потерян или биржа была закрыта', made=utc().isoformat(timespec='seconds'))); n += 1
+                d.result(o['rule'], o['entry'], dict(x=None, deals=0, lost=len(it), items=[], note='нет цен одного из дней сделки: день потерян или биржа была закрыта' if gap else 'нет верных цен открытия', made=utc().isoformat(timespec='seconds'))); n += 1
             continue
         if m == 'idx':
             s = X.series(); v = lambda k, x: float(s[k][np.searchsorted(s[k + '_d'], int(np.datetime64(x).astype(int)), side='right') - 1])
