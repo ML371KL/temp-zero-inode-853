@@ -31,7 +31,7 @@ def make(root, last='2026-12-21', n=1060, stocks=420, seed=853):
     ind = [f'Отрасль {i % 14}' for i in range(stocks)]; adr = [i % 7 == 0 for i in range(stocks)]; loc = [('China', 'Japan', 'United Kingdom')[i // 7 % 3] if a else 'United States' for i, a in enumerate(adr)]
     A = dict(stk=dict(t=[f'S{i:03d}' for i in range(stocks)], ex=['NASDAQ' if i % 2 else 'NYSE' for i in range(stocks)], cat=['ADR Common Stock' if a else 'Domestic Common Stock' for a in adr], sec=[''] * stocks, ind=ind, loc=loc, cik=[0] * stocks, name=[f'STOCK {i}' for i in range(stocks)], first=['2020-01-01'] * stocks))
     etf = FUNDS + [f'E{i:02d}' for i in range(40)]; cef = [f'C{i:02d}' for i in range(60)]; A['fnd'] = dict(t=etf + cef, name=etf + [('Muni fund ' if i % 2 else 'Income fund ') + str(i) for i in range(60)], kind=['etf'] * len(etf) + ['cef'] * 60, lev=[False] * (len(etf) + 60), big=[True] * len(etf) + [False] * 60); A['prf'] = dict(t=[f'P{i:02d}-PA' for i in range(70)], name=[f'Pref {i}' for i in range(70)])
-    vol = np.exp(rg.normal(np.log(.026), .45, stocks)).clip(.008, .09); adv = np.exp(rg.normal(17.2, 1.3, stocks)); X = {}
+    vol = np.exp(rg.normal(np.log(.026), .45, stocks)).clip(.008, .09); adv = np.exp(rg.normal(17.2, 1.3, stocks)) * np.where(np.arange(stocks) % 4, 6, 1); X = {}          # простое правило «соседей» молчит, пока бумаг с оборотом от $20 млн меньше трёхсот
 
     def put(g, p, V, r=None):
         for f, x in zip('OHLCP', p):
@@ -50,11 +50,11 @@ def make(root, last='2026-12-21', n=1060, stocks=420, seed=853):
 
 
 def late(e, rg, D, X, n=60):
-    """снимки за двадцать минут до закрытия за последние n дней: цена ещё не дошла до закрытия, размах и оборот неполные"""
+    """снимки за двадцать минут до закрытия за последние n дней: цена ещё не дошла до закрытия, оборот и размах неполные, но открытие в размахе уже есть"""
     for t in range(len(D) - n, len(D)):
         Z = {}
         for g, s in (('stk', .006), ('fnd', .002), ('prf', .003)):
-            C, H, L, V = [X[f'{g}_{f}'][t] for f in 'CHLV']; P = (C * np.exp(rg.normal(0, s, len(C)))).astype(np.float32); Z.update({f'{g}_P': P, f'{g}_H': np.maximum(np.minimum(H, H * (1 + rg.normal(0, s / 3, len(C)))), P).astype(np.float32), f'{g}_L': np.minimum(np.maximum(L, L * (1 + rg.normal(0, s / 3, len(C)))), P).astype(np.float32), f'{g}_V': (V * rg.uniform(.6, .85, len(C))).astype(np.float32)})
+            O, C, H, L, V = [X[f'{g}_{f}'][t] for f in 'OCHLV']; P = (C * np.exp(rg.normal(0, s, len(C)))).astype(np.float32); Z.update({f'{g}_P': P, f'{g}_H': np.maximum(np.maximum(np.minimum(H, H * (1 + rg.normal(0, s / 3, len(C)))), P), O).astype(np.float32), f'{g}_L': np.minimum(np.minimum(np.maximum(L, L * (1 + rg.normal(0, s / 3, len(C)))), P), O).astype(np.float32), f'{g}_V': (V * rg.uniform(.6, .85, len(C))).astype(np.float32)})
         np.savez_compressed(e / f'{D[t]}.npz', **Z)
 
 

@@ -123,6 +123,7 @@ def opens():
 
 # ---------------------------------------------------------------- расчёт
 SPAN = dict(turn=3, bonds=4, rebal=5, flow=5, exdiv=6, prefs=10, s1a=10, vix=10)       # сколько торговых дней длится сделка; у прочих — один
+ENDS = ('bonds', 'rebal', 'exdiv')              # выходят в последний день месяца или накануне экс-даты: потерян этот день — выходом станет день раньше, и такое наблюдение неверно
 PAST = dict(adr=2, hot_n=1, hot_s=1)             # столько следующих дней отбирают и по ходу от прошлых открытий
 
 
@@ -133,7 +134,7 @@ def wait_for(H, V, f, W=()):
     late = lambda k, D: {str(d) for h in W for d in D[D >= np.datetime64(h)][:SPAN.get(k, 1) + PAST.get(k, 0)]} if journal.MODE[k] in journal.OPENS else set()
 
     def add(out, k, D, z, al):
-        bad = {str(d) for h in H for d in D[D > np.datetime64(h)][:SPAN.get(k, 1)]} | ({str(d) for h in V for d in D[D > np.datetime64(h)][1:2]} if k == 'cef' else set()) | late(k, D); m = np.array([str(D[t]) not in bad for t in z['t']], bool); w = {**z, **{q: z[q][m] for q in 'tyn'}}; r = f(out, k, D, w, al); z['open'] = w['open']; return r       # open — предварительные наблюдения последнего дня: их показывает страница
+        bad = {str(d) for h in H for d in D[D > np.datetime64(h)][:SPAN.get(k, 1)]} | ({str(d) for h in V for d in D[D > np.datetime64(h)][1:2]} if k == 'cef' else set()) | ({str(d) for h in H for d in D[D < np.datetime64(h)][-1:]} if k in ENDS else set()) | late(k, D); m = np.array([str(D[t]) not in bad for t in z['t']], bool); w = {**z, **{q: z[q][m] for q in 'tyn'}}; r = f(out, k, D, w, al); z['open'] = w['open']; return r       # open — предварительные наблюдения последнего дня: их показывает страница
     return add
 
 

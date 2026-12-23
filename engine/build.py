@@ -30,14 +30,17 @@ def pays(s,lo,hi,be):
     return 'издержки не измерены' if be is None else 'окупается' if lo>be else 'не окупается' if hi<be else 'на грани' if s>=be else 'скорее не окупается'
 def blank(r):
     """«мало данных» — прочерк вместо силы и всего, что из неё посчитано; что говорят сами наблюдения, лежит в m24 и m3"""
-    r.update({k:None for k in NUM}|dict(usd=[None]*3,dash=True,eta_gone=None,eta_ask=None,eta_back=None)); return r
+    r.update({k:None for k in NUM}|dict(usd=[None]*3,own=None,dash=True,eta_gone=None,eta_ask=None,eta_back=None)); return r
+def own(o,z,t,D,a):
+    """второй ключ: сделки самой книги тем же фильтром — недельные строки strength.run по дню. o — их постоянные; дни без наблюдения меры (дыра в ценах) не считаются"""
+    u,y,n=ms.own(z['g'],z['q'],o['lot']); g=np.isin(u,t); return {r[0]:r for r in sg.run(u[g],y[g],ms.weight(n[g],o['sw'],o['sb']),o,D,a)[0]}
 def alone(y,v,t,since,D,q):
     """последние месяцы сами по себе, без памяти фильтра: сколько наблюдений, сила и где она с вероятностью 80 %"""
     g=t>=since; n=int(g.sum()); x=[r_(u*100) for u in sg.alone(y[g],v[g],q['ref0'])] if n else [None]*3; return dict(since=str(D[min(since,len(D)-1)]),n=n,s=x[0],lo=x[1],hi=x[2])
 M3,M24=63,730      # «последние три месяца» — торговых дней; «два года» — календарных, тот же срок, по которому судят, хватает ли данных
 def finish(k,q,t,y,n,w,z,D,T,i0,ex):
     """всё, что нужно странице по одному правилу"""
-    meta=next(r for r in ru.R if r[0]==k); a=max(i0,int(t[0])); cost=ex.get('usd_cost',q['usd_cost']) if ex else q['usd_cost']; be=cost/q['usd'] if cost is not None and q['usd'] else None; R,p,(zz,v,tt)=sg.run(t,y,w,q,D,a,be); last=R[-1]; s,lo,hi,dead,half,pay,J,state=last[1:]; R,state=week_only(R,D); ds=lambda i:str(D[i]); ch=[(ds(R[i][0]),R[i-1][-1],R[i][-1]) for i in range(1,len(R)) if R[i][-1]!=R[i-1][-1]]; g=t>=a; t,y,n,w=t[g],y[g],n[g],w[g]
+    meta=next(r for r in ru.R if r[0]==k); a=max(i0,int(t[0])); cost=ex.get('usd_cost',q['usd_cost']) if ex else q['usd_cost']; be=cost/q['usd'] if cost is not None and q['usd'] else None; ow=own(q['own'],z,t,D,a) if 'own' in q else {}; R,p,(zz,v,tt)=sg.run(t,y,w,q,D,a,be,own={i:x[4] for i,x in ow.items()}); last=R[-1]; s,lo,hi,dead,half,pay,J,state=last[1:]; R,state=week_only(R,D); ds=lambda i:str(D[i]); ch=[(ds(R[i][0]),R[i-1][-1],R[i][-1]) for i in range(1,len(R)) if R[i][-1]!=R[i-1][-1]]; g=t>=a; t,y,n,w=t[g],y[g],n[g],w[g]
     m=D[t].astype('datetime64[M]').astype(int); Q=[]
     for u in np.unique(m//3): i=m//3==u; mu=np.average(y[i],weights=1/v[i]); Q.append([f'{1970+u//4}-{u%4+1}',r_(mu*1e4,1),r_((1/v[i]).sum()**-.5*q['ref']*1e4,1),int(n[i].sum())])
     c=np.nan_to_num(z['c'])                      # издержки по дням: расчётные; есть замер — приводим к нему, а у правила без расчётных кладём поровну на каждую сделку
@@ -52,7 +55,7 @@ def finish(k,q,t,y,n,w,z,D,T,i0,ex):
     in12=z['q'][y0:T].sum()*1e5; loc=q.get('loc'); lc=loc and loc['usd_cost']*(cost/q['usd_cost'] if cost and q['usd_cost'] else 1); gone=[None,None] if slow or state in(st.DEAD,st.LOW) else eta(p,q,J,0.,S0,((st.DEAD,),(st.ASK,st.WEAK,st.DEAD))); weak=[r[-1]==st.LOW for r in R]; col=lambda i:[None if h else r_(r[i]*100) for r,h in zip(R,weak)]
     r=dict(id=k,grp=meta[2],name=meta[3],what=meta[4],hold=meta[5],unit=meta[6],state=state,since=ch[-1][0] if ch else ds(R[0][0]),prev=ch[-1][1] if ch else None,dash=False,s=r_(s*100),lo=r_(lo*100),hi=r_(hi*100),dead=r_(dead,3),be=r_(be*100) if be is not None else None,pay=r_(pay,2),money=pays(s,lo,hi,be),
         per=ru.PER.get(k,'сделки'),ref=per100(q['usd']),eff=per100(s*q['usd']),cost=ex['round_bps'] if ex and 'round_bps' in ex else per100(cost),y12=[r_(x/in12*1e4,1) if in12 else None for x in(z['g'][y0:T].sum()*1e5,c[y0:T].sum()*1e5 if cost is not None else np.nan)],wide_ref=r_(q['ref']*1e4,1),wide_eff=r_(s*q['ref']*1e4,1),
-        cost_src='замер' if ex and 'usd_cost' in ex else 'расчёт',cost_text=ex.get('text') if ex else None,note=ex.get('note') if ex else None,usd=[r_((x-be)*q['usd'],-2) if be is not None else None for x in(s,lo,hi)],usd12=r_(yr,-2) if yr is not None else None,m3=m3,m24=m24,loc=dict(be=r_(lc/loc['usd']*100),usd=[r_(x*loc['usd']-lc,-2) for x in(s,lo,hi)]) if loc else None,
+        cost_src='замер' if ex and 'usd_cost' in ex else 'расчёт',cost_text=ex.get('text') if ex else None,note=ex.get('note') if ex else None,usd=[r_((x-be)*q['usd'],-2) if be is not None else None for x in(s,lo,hi)],usd12=r_(yr,-2) if yr is not None else None,m3=m3,m24=m24,own=dict(zip(('s','lo','hi'),[r_(x*100) for x in ow[last[0]][1:4]]),dead=r_(ow[last[0]][4],3)) if ow else None,loc=dict(be=r_(lc/loc['usd']*100),usd=[r_(x*loc['usd']-lc,-2) for x in(s,lo,hi)]) if loc else None,
         info=r_(q['info'],2),per_year=r_(q['per_year']),slow=slow,need_years=r_(6.25/q['info']**2,1),eta_gone=gone[0],eta_ask=gone[1] if state in(st.OK,st.BACK) else None,eta_back=None if slow or state!=st.DEAD else eta(p,q,J,.8,S0,((st.BACK,st.OK),))[0],weekly=dict(d=[ds(r[0]) for r in R],s=col(1),lo=col(2),hi=col(3)),states=[[ds(R[0][0]),R[0][-1]]]+[[d,b] for d,_,b in ch],quarters=Q,months=M,last=ev,trades=tr,first=ds(a),upto=ds(int(t[-1])))
     return blank(r) if state==st.LOW else r
 WIN=1000     # торговых дней в памяти у ежедневного прогона: хватает самому длинному правилу (утро после отчёта — шесть прошлых отчётов и год сравнения)

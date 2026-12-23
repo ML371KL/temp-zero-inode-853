@@ -13,7 +13,7 @@ NAME = {r[0]: r[3] for r in ru.R}; K = json.loads((CODE / 'engine/rules.json').r
 MODE = dict(peers='oc', ins='oc', report='oc', ssr='oc', gaps='oc', traps='lim', hot_s='oc', vix='oc', adr='on', hot_n='on', news='on', cef='cc', funds='cc', rebal='cc', turn='cc', bonds='cc', prefs='cc', exdiv='cc', s1a='cc', flow='ocn', ibit='eve', weekend='idx')
 OPENS = ('oc', 'on', 'lim', 'ocn')                # ход считается от открытия или до него
 FEW = 'неполный снимок'                           # пометка в записи: котировок было меньше 90 %
-IWM = ('peers', 'ins', 'report', 'ssr', 'gaps', 'traps', 'hot_s', 'hot_n', 'exdiv', 's1a')      # правила, чей ход меряется против рынка малых
+AGAINST = dict.fromkeys(('ins', 'report', 'ssr', 'gaps', 'traps', 'hot_s', 'hot_n', 'exdiv', 's1a'), 'IWM') | {'peers': 'SPY'}      # правила, чей ход меряется против рынка: малых компаний или, у соседей, крупных — так же, как в книге
 
 
 def book():
@@ -81,7 +81,7 @@ def restamp():
 
 
 def results():
-    """итог сделки — отдельным файлом, когда выход уже в хранилище. Ход книги до издержек, доля; у правил против рынка — за вычетом фонда малых IWM"""
+    """итог сделки — отдельным файлом, когда выход уже в хранилище. Ход книги до издержек, доля; у правил против рынка — за вычетом его фонда (AGAINST)"""
     d = book(); D = [str(x) for x in Store(STORE, groups=()).days]; last = D[-1]; old = {r['f'] for r in d.lines()}; todo = [(p, o) for p, o in records(d) if o['items'] and o['exit'] <= last and f'{p.parent.name}/{p.stem}.result.json' not in old]
     if not todo:
         return 0
@@ -116,7 +116,7 @@ def results():
             r = [float(S.g[T[t][0]].C[b, T[t][1]]) / lim - 1 for _, t, lim in f]; w = [1.] * len(f); it = [[t, 1, 3000, lim] for _, t, lim in f]
         else:
             r = [move(i[0], m, a, b) for i in it]; w = [i[2] for i in it]
-        r, w = np.array(r, float), np.array(w, float); k = np.isfinite(r); hedge = move('IWM', 'oc' if m == 'lim' else m, a, b) if o['rule'] in IWM else 0.; sd = np.array([i[1] for i in it], float)
+        r, w = np.array(r, float), np.array(w, float); k = np.isfinite(r); hedge = move(AGAINST[o['rule']], 'oc' if m == 'lim' else m, a, b) if o['rule'] in AGAINST else 0.; sd = np.array([i[1] for i in it], float)
         x = float((w[k] * sd[k] * (r[k] - hedge)).sum() / w[k].sum()) if k.any() else None
         d.result(o['rule'], o['entry'], dict(x=None if x is None else round(x, 6), deals=int(k.sum()), lost=int((~k).sum()), items=[[i[0], i[1], None if not np.isfinite(v) else round(float(v), 5)] for i, v in zip(it, r)], hedge=round(float(hedge), 6), made=utc().isoformat(timespec='seconds'))); n += 1
     log(f'итогов записано: {n}'); return n

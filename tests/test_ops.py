@@ -176,6 +176,12 @@ class Journal(unittest.TestCase):
         self.assertTrue((self.box / f'{DAY}/adr.json').exists() and (self.box / f'{DAY}/adr.result.json').exists()); self.assertFalse((self.box / f'{LAST}/adr.json').exists()); t = ''.join(p.read_text() for p in self.box.rglob('*') if p.is_file()); self.assertNotIn('S014', t); self.assertIn('S000', t)
         r = load(DIARY / f'{DAY}/adr.result.json'); S = Store(STORE, str(LAST), str(LAST)); G = S.g['stk']; m = [float(G.O[0, G.ix[t]] / G.P[0, G.ix[t]] - 1) for t in ('S000', 'S007')]; self.assertAlmostEqual(r['x'], (m[0] - m[1]) / 2, 5); P = journal.page(); self.assertEqual(len(P['rows']), 2); self.assertNotIn('S014', json.dumps(P)); self.assertEqual(journal.results(), 0)
 
+    def test_neighbours_against_spy(self):
+        """итог «соседей» меряется против SPY, как и сама книга, у прочих дневных правил — против IWM"""
+        L = [['S001', 1, 5000, None], ['S002', -1, 5000, None], ['S003', 1, 5000, None]]; journal.record('morning', DAY, dict(peers=L, ssr=L), dict(peers=DAY, ssr=DAY)); seen('open', LAST); self.assertEqual(journal.results(), 2); S = Store(STORE, str(DAY), str(DAY)); oc = lambda g, t: float(S.g[g].C[0, S.g[g].ix[t]] / S.g[g].O[0, S.g[g].ix[t]] - 1); m = (oc('stk', 'S001') - oc('stk', 'S002') + oc('stk', 'S003')) / 3
+        for k, f in (('peers', 'SPY'), ('ssr', 'IWM')):
+            self.assertAlmostEqual(load(DIARY / f'{DAY}/{k}.result.json')['x'], m - oc('fnd', f) / 3, 5, k)
+
     def test_record_once_and_salt(self):
         a = dict(adr=[['S000', 1, 1, None]]); self.assertEqual(journal.record('closing', DAY, a, dict(adr=LAST)), 1); self.assertEqual(journal.record('closing', DAY, a, dict(adr=LAST)), 0); o = json.loads((DIARY / f'{DAY}/adr.json').read_text()); self.assertEqual(len(o['inputs']['соль']), 32); self.assertEqual(o['cutoff'], '2026-12-18T15:50:00-05:00'); self.assertEqual(journal.cutoff('closing', '2026-12-24'), '2026-12-24T12:50:00-05:00')
 
@@ -199,7 +205,7 @@ class Journal(unittest.TestCase):
 class Words(unittest.TestCase):
     def test_letters_once(self):
         shutil.rmtree(STATE / 'outbox', ignore_errors=True); (STATE / 'said.json').unlink(missing_ok=True); P = load(OUT / 'panel.json'); r = P['rules'][0]; r.update(s=60, lo=-5, hi=95, m3=dict(n=9, s=26, lo=-35, hi=88, usd=-4100.)); n = lambda s, d: (r.update(state=s), P.update(asof=d), notify.changes(P))[2]; n('жив', '2026-12-04'); self.assertEqual(n('мало', '2026-12-11'), 0); self.assertEqual(n('не виден', '2026-12-18'), 1); self.assertEqual(n('не виден', '2026-12-18'), 0); self.assertEqual(n('мало', '2026-12-24'), 0); self.assertEqual(n('жив', '2026-12-31'), 1); self.assertEqual(n('мало', '2027-01-08'), 0); self.assertEqual(n('жив', '2027-01-15'), 0)
-        t = json.loads((STATE / f"outbox/2026-12-18-{r['id']}.json").read_text())['text']; self.assertIn('Сила стратегий · Соседи: не виден', t); self.assertIn('Было: мало данных', t); self.assertIn('книга −$4,1 тыс.\n', t); self.assertIn('МСК', t)
+        t = json.loads((STATE / f"outbox/2026-12-18-{r['id']}.json").read_text())['text']; self.assertIn('Сила стратегий · Соседи: не виден', t); self.assertIn('У самих сделок правила осталось', t); self.assertIn('слово — по худшему из двух', t); self.assertIn('Было: мало данных', t); self.assertIn('книга −$4,1 тыс.\n', t); self.assertIn('МСК', t)
         for w in ('фильтр', 'апостериор', 'б.п.', 'None'):
             self.assertNotIn(w, t)
 

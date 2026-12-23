@@ -12,6 +12,8 @@ def _rows(c,R,cost,size=1.,gross=None):
     """одно наблюдение — одно событие. cost — издержки круга, size — доля счёта"""
     t=R[:,1].astype(int); co=np.broadcast_to(cost,(len(R),)); gr=R[:,2] if gross is None else gross; return dict(t=t,y=R[:,2],n=R[:,4],s2=None,g=np.bincount(t,size*gr,c.T),c=np.bincount(t,size*co,c.T),q=np.bincount(t,np.broadcast_to(size,(len(R),)),c.T),ev=dict(t0=R[:,0].astype(int),t=t,x=R[:,2]))
 def _day(c,z): g=np.isfinite(z['x']); return dict(t=np.flatnonzero(g),y=z['x'][g],n=z['n'][g],s2=None,g=z['pg'],c=z['pc'],q=z['pq'],ev=None,now=z.get('now'))
+# у этих правил книга торгует не те бумаги, по которым меряется сила: её сделки — второй ключ к слову, не видны они — не виден и эффект (strength.run). Число — доля счёта на одну сделку: по ней из денег дня видно, сколько их было
+OWN=dict(peers=.05)
 # поправка «отбор по закрытию → отбор за полчаса до него»: y — вычесть из меры, g, c, q — умножить ход, издержки и оборот книги; decide — за сколько дней до выхода принимают решение.
 # Измерено на часовых ценах 26.01.2024–14.08.2026 (v11/lab c02–c07). Для этих дней у АДР и горячих разница своя на каждый день — models/late.npz; числа ниже — для более ранних.
 # АДР: потеря 3,0 ± 0,7 из 9,8 цента; до 2024 года это 2,9 (если она пропорциональна волатильности бумаг) … 4,6 (если самому эффекту), взята середина. loc — книга с заявкой LOC (порог по цене закрытия) против книги по закрытию.
@@ -39,8 +41,8 @@ def hots(c,X,_m={}):
     if k not in _m: _m.clear(); _m[k]=sh.hot(c,np.load(M/'hot.npz'))
     return _m[k]
 def peers(c,X):
-    """мера — все отставшие соседи всех заметных скачков (от 2 %), книга — только крупные скачки (от 5 %)"""
-    o=_multi(c,sd.peers(c,sane=False,gm=.02,zm=1.5,lo=1e7)); b=_multi(c,sd.peers(c,sane=False)); o.update(g=b['g'],c=b['c'],q=b['q'],ev=b['ev']); return o
+    """мера — все отставшие соседи всех заметных скачков (sd.near), книга — простое правило C1 (sd.peers). Общих бумаг у них мало, поэтому в слово идут и сами сделки C1 (OWN)"""
+    o=_multi(c,sd.near(c)); b=_multi(c,sd.peers(c)); o.update(g=b['g'],c=b['c'],q=b['q'],ev=b['ev']); return o
 def adr(c,X): E=sa.adr(c,json.load(open(M/'adr.json'))); return _asof(c,'adr',_multi(c,E,wide=E['e']>0))
 def report(c,X): return _multi(c,se.report(c,X.earn()))
 def ssr(c,X): return _multi(c,sd.ssr(c),beta=-.37)

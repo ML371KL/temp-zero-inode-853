@@ -24,10 +24,11 @@ def weeks(days):
 def alone(y,v,ref0):
     """наблюдения сами по себе — без памяти фильтра и без урезания: (среднее, 10-й, 90-й процентили) в долях обычного. Разброс — больший из ожидаемого по шуму и того, что видно по самим наблюдениям"""
     q=1/v; m=(q*y).sum()/q.sum(); e=1.2816*max(q.sum()**-.5,((q*(y-m))**2).sum()**.5/q.sum()); return float(m/ref0),float((m-e)/ref0),float((m+e)/ref0)
-def run(t,y,w,K,days,i0,be=None,T=None):
-    """недельные ряды силы и состояния с дня i0 до конца. K — постоянные правила. Строка: день, сила, 10 %, 90 %, P(нет), P(≤ половины), P(окупается), точность за 24 месяца, слово"""
+def run(t,y,w,K,days,i0,be=None,T=None,own=None):
+    """недельные ряды силы и состояния с дня i0 до конца. K — постоянные правила. Строка: день, сила, 10 %, 90 %, P(нет), P(≤ половины), P(окупается), точность за 24 месяца, слово.
+    own — P(нет) у самих сделок книги на конец недели {день: число}: слово судит по большей из двух, поэтому не бывает лучше, чем у сделок, которыми торгуют"""
     T=len(days) if T is None else T; g=(t>=i0)&(t<T); t,y,w=t[g],y[g],w[g]; v=noise(y,w,K['ref'],K['s2'])/K['ref']**2; z=y/K['ref']; W=weeks(days[:T]); W=W[W>=i0]; d=days.astype('datetime64[D]').astype(int); p=ft.PR.copy(); last=d[i0]; s=st.new(); R=[]; j=0; J=[]
     for e in W:
         while j<len(t) and t[j]<=e: p=ft.step(p,(d[t[j]]-last)/365.25,z[j],v[j]); last=d[t[j]]; J.append((d[t[j]],1/v[j])); j+=1
-        q=ft.step(p,(d[e]-last)/365.25); a=ft.stats(q,be=be); jj=sum(x for u,x in J if u>d[e]-730); h=float(q[ft.G<=.5+1e-9].sum()); s=st.step(s,float(a['dead'][0]),h,jj); R.append((int(e),float(a['m'][0]),float(a['lo'][0]),float(a['hi'][0]),float(a['dead'][0]),h,float(a['pay'][0]),jj,s['st']))
+        q=ft.step(p,(d[e]-last)/365.25); a=ft.stats(q,be=be); jj=sum(x for u,x in J if u>d[e]-730); h=float(q[ft.G<=.5+1e-9].sum()); d0=max(float(a['dead'][0]),(own or {}).get(int(e),0.)); s=st.step(s,d0,h,jj); R.append((int(e),float(a['m'][0]),float(a['lo'][0]),float(a['hi'][0]),d0,h,float(a['pay'][0]),jj,s['st']))
     return R,p,(z,v,t)

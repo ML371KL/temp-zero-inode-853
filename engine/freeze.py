@@ -9,6 +9,7 @@ def one(k,z,D,i0,i1):
     if z['s2'] is not None: q['sw'],q['sb']=ms.fit_var(y[h],n[h],z['s2'][h]); w=ms.weight(n,q['sw'],q['sb'])
     else: w=np.ones(len(t))
     a=max(i0,int(t[0])); q.update(sg.calibrate(t,y,w,a,i1)); yrs=(i1-a)/252; f=lambda x: float(x[a:i1].sum()*1e5/yrs); r=lambda x: round(x) if np.isfinite(x) else None; q.update(first=str(D[a]),usd=r(f(z['g'])),usd_cost=r(f(z['c'])),usd_in=r(f(z['q'])))
+    if k in ru.OWN: E=z['ev']; t,y,n=ms.own(z['g'],z['q'],ru.OWN[k]); h=(t>=i0)&(t<i1); sw,sb=ms.fit_var(y[h],n[h],ms.day(E['t'],E['x'],E['v'])[3][h]); q['own']=dict(lot=ru.OWN[k],sw=sw,sb=sb,**sg.calibrate(t,y,ms.weight(n,sw,sb),a,i1))      # второй ключ: те же постоянные для самих сделок книги
     if k in ru.LATE and 'loc' in ru.LATE[k]: m=ru.LATE[k]['loc']; q['loc']=dict(usd=r(f(z['g0'])*m[0]),usd_cost=r(f(z['c0'])*m[1]))
     return q
 def main(root,out=None):

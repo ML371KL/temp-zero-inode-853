@@ -15,7 +15,7 @@ def main(root, full, out, start='2026-11-19'):
         rep = {}; P = build.main(root, out, daily=True, asof=d, report=rep); print(d, {k: v for k, v in rep.items() if v[1]} or 'прежние наблюдения не изменились', flush=True)
     Q = json.load(open(full / 'panel.json')); bad = []
     for a, b in zip(P['rules'], Q['rules']):
-        if a['state'] != b['state'] or not a['dash'] and abs(a['s'] - b['s']) > 1 or abs((a['m3']['s'] or 0) - (b['m3']['s'] or 0)) > 1:
+        if a['state'] != b['state'] or a['own'] != b['own'] or not a['dash'] and abs(a['s'] - b['s']) > 1 or abs((a['m3']['s'] or 0) - (b['m3']['s'] or 0)) > 1:
             bad.append((a['id'], a['s'], b['s'], a['state'], b['state']))
         for n in ('', '.money'):
             x, y = [{r[0]: [float(v) for v in r[1:]] for r in list(csv.reader(open(p / f"obs/{a['id']}{n}.csv")))[1:]} for p in (out, full)]

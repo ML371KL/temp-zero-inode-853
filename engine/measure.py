@@ -8,4 +8,7 @@ def day(t,x,v,clip=CLIP,hold=1):
 def fit_var(m,n,s2,minn=3):
     """дисперсия сделки внутри дня и дисперсия общего хода дня (метод моментов)"""
     h=n>minn; sw=float(np.median(s2[h])) if h.sum()>30 else float(np.var(m)); return sw,float(max(np.var(m)-sw*np.mean(1/n),0))
+def own(g,q,lot):
+    """сделки книги сами по себе — из её денег по дням: (день, средний ход, число сделок). g — ход до издержек, q — вложено, lot — доля счёта на одну сделку"""
+    t=np.flatnonzero(q>0); return t,g[t]/q[t],np.maximum(np.rint(q[t]/lot),1)
 def weight(n,sw,sb): return 1/(sb+sw/np.maximum(n,1))
