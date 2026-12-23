@@ -68,15 +68,18 @@ def lateness(P):
 
 
 def no_data(P, sig=None):
-    """без новых данных уверенности быть не может: слово таких правил — «мало данных» с того дня, как прошло DEAD_DAYS торговых дней. Сила и числа остаются последними известными"""
+    """без новых данных уверенности быть не может: слово таких правил — «мало данных» с того дня, как прошло DEAD_DAYS торговых дней, а вместо силы — прочерк. Последние месяцы сами по себе (m3, m24) остаются: это то, что было"""
+    from build import blank
     late, dead = lateness(P)
     for r in P['rules']:
         if r['id'] not in dead or r['state'] == 'мало':
             continue
         d = str(cal.shift(dt.date.fromisoformat(late[r['id']]), DEAD_DAYS)); P['changes'] = sorted([c for c in P['changes'] if c[1] != r['id'] or c[0] < d] + [[d, r['id'], r['name'], r['state'], 'мало', late[r['id']]]], reverse=True)
         if sig:
-            sig[r['id']]['states'] = [x for x in sig[r['id']]['states'] if x[0] < d] + [[d, 'мало']]
-        r.update(prev=r['state'], state='мало', since=d)
+            g = sig[r['id']]; g['states'] = [x for x in g['states'] if x[0] < d] + [[d, 'мало']]; w = g['weekly']
+            for f in ('s', 'lo', 'hi'):
+                w[f] = [None if a >= d else b for a, b in zip(w['d'], w[f])]
+        r.update(prev=r['state'], state='мало', since=d); blank(r)
     return late, dead
 
 
@@ -92,7 +95,11 @@ def build(out=None, diary=None, with_ref=True):
         raise RuntimeError('нет panel.json — расчёта ещё не было')
     keep = ('weekly', 'months', 'last', 'trades', 'states', 'be')
     S = {r['id']: {k: v for k, v in load(out / f"sig/{r['id']}.json").items() if k in keep} for r in P['rules']}
-    late, dead = no_data(P, S); notes = {r: WHY[i] for r, i in RULE_INPUT.items() if i in WHY and r in late}
+    late, dead = no_data(P, S)
+    for r in P['rules']:
+        if r['dash']:                             # силы нет — вместо её графика есть сами наблюдения по кварталам
+            S[r['id']]['quarters'] = load(out / f"sig/{r['id']}.json")['quarters']
+    notes = {r: WHY[i] for r, i in RULE_INPUT.items() if i in WHY and r in late}
     due = close_time(last_open()) + dt.timedelta(hours=5); fresh = P['asof'] >= str(last_open() if now() > due else cal.shift(last_open(), -1)); at = utc() if fresh else (close_time(dt.date.fromisoformat(P['asof'])) + dt.timedelta(hours=2.5)).astimezone(dt.timezone.utc)      # по этому времени сторож судит, жива ли панель: публикация старых данных её не оживляет
     o = dict(v=1, at=at.isoformat(timespec='seconds').replace('+00:00', 'Z'), panel=P, sig=S, ref=ref840() if with_ref else None, diary=diary or dict(rows=[], count={}), late=late, nodata=dead, notes=notes, stale=P['asof'] < str(cal.shift(last_open(), -1)), closed=closed(P['asof']))
     json.dumps(o, allow_nan=False)                # NaN страница не прочтёт

@@ -5,7 +5,7 @@ import json, time
 from common import *
 import numpy as np
 import collect as co, ingest
-from feed import Shut, ask
+from feed import Shut, ask, latest, read
 from store import Store
 from yahoo import YahooError
 
@@ -101,7 +101,8 @@ def step(y, minutes=25):
         return False
     write(days)
     for d in days:
-        for name, f, *a in (('отчёты', inputs.earn, d), ('первый час', inputs.hours, y, str(d))):
+        q = latest('last', d)
+        for name, f, *a in (('снимок 15:40', ingest.late_file, read(q) if q else None, d), ('отчёты', inputs.earn, d), ('первый час', inputs.hours, y, str(d))):
             try:
                 f(*a)
             except Exception as e:                 # день уже собран: без этих входов два правила его пропустят

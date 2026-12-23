@@ -5,7 +5,7 @@ import types
 from common import *
 import numpy as np
 import collect as co, plan, rules as ru, sig_adr as sa, sig_day as sd, sig_evt as se, sig_fund as sf, sig_hot as sh, sig_ins as si
-from ctx import Ctx, rmean, rsd
+from ctx import Ctx, clv, rmean, rsd
 from ext import Ext
 from store import Store, F6
 from yahoo import symbol
@@ -60,6 +60,11 @@ def shadow(day, R=None, row=None, ahead=11):
                 if m:
                     new[0] = add[g][:, F6.index(f)]
             G.X[f] = np.vstack([G.X[f], new])
+    if m and row is close_row:                     # правила со входом на закрытии берут сегодняшний день из снимка тем же путём, что и расчёт (Store.late)
+        S.snap[n - 1] = {}
+        for g in S.g:
+            for f, i in (('P', 3), ('H', 1), ('L', 2), ('V', 4)):
+                a = np.full(int(S.w[g].max()) + 1, np.nan); a[S.w[g]] = add[g][:, i]; S.snap[n - 1][f'{g}_{f}'] = a
     S.days = np.array(days, 'datetime64[D]'); S.T = len(days); S.year = S.days.astype('datetime64[Y]').astype(int) + 1970; S.month = S.days.astype('datetime64[M]').astype(int)
     return S, n - 1
 
@@ -137,16 +142,7 @@ def _exdiv(c, T, ex):
 
 
 def _funds(c, T):
-    o = []
-    for t in ('SPY', 'QQQ', 'IWM'):
-        j = c.f.ix[t]; C, H, L = [np.asarray(c.f.X[k][:T + 1, j], float) for k in ('C', 'H', 'L')]; p = 0
-        with np.errstate(all='ignore'):
-            b = np.where(H > L, (C - L) / np.where(H > L, H - L, 1), np.nan)
-        for x in b[-120:]:
-            p = 1 if x < .2 else 0 if x > .5 else p
-        if p:
-            o.append([t, 1, round(1 / 3, 4), None])
-    return o
+    j = np.array([c.f.ix[t] for t in ('SPY', 'QQQ', 'IWM')]); b = clv(c, c.f, j); return [[t, 1, round(1 / 3, 4), None] for i, t in enumerate(('SPY', 'QQQ', 'IWM')) if sf.held(b[T - 119:T + 1, i])[-1]]
 
 
 def _rebal(c, s, T):

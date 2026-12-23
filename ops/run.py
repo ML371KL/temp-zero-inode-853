@@ -154,6 +154,8 @@ def gather(d, y, R=None):
     """файл дня d и всё, что приходит вместе с ним и позже него. R — снимок, если он уже есть: до открытия котировки ещё за вчера"""
     if not filed(d):
         R = R or feed.snapshot('close')[0]; ingest.day_file(R, d, y)
+    if not done(d, 'снимок 15:40'):               # по нему расчёт отбирает бумаги правил со входом на закрытии
+        p = feed.latest('last', d); soft('снимок до закрытия', ingest.late_file, feed.read(p) if p else None, d); done(d, 'снимок 15:40', True)
     if (seen('divs') or '') < str(d):
         p = feed.latest('close', d); Q = R or (feed.read(p) if p else None)
         if Q:
@@ -255,7 +257,7 @@ def monthly():
     for a, b in zip(P['rules'], Q['rules']):
         x, z = [{r['date']: float(r['y']) for r in csv.DictReader(open(p / f"obs/{a['id']}.csv")) if cut <= r['date'] <= top} for p in (T, OUT)]
         n = [d for d in set(x) ^ set(z) if a['id'] not in build.OPEN] + [d for d in set(x) & set(z) if abs(x[d] - z[d]) > 2e-5 + 2e-2 * abs(x[d])]
-        if n or abs(a['s'] - b['s']) > 1:
+        if n or a['state'] != b['state'] or not a['dash'] and abs(a['s'] - b['s']) > 1:
             bad[a['id']] = (a['s'], b['s'], sorted(n)[:4])
     shutil.rmtree(T); log('месячная сверка: расхождений нет' if not bad else f'месячная сверка: {bad}')
     if bad:
