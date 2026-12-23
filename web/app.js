@@ -228,7 +228,9 @@ async function load(n = 0) {
   try {
     const r = await fetch('/api/data', { cache: 'no-cache', signal: AbortSignal.timeout(12000) });
     if (!r.ok) throw new Error(r.status);
-    X = await r.json(); render();
+    X = await r.json();
+    if (!X.panel.rules[0].m3) throw new Error('данные прежней версии');       // страница и расчёт выходят вместе, но край отдаёт прежний файл ещё несколько минут
+    render();
   } catch (e) {
     if (n < 2) { $('#hero').innerHTML = '<p class="wait">Данные идут дольше обычного, пробую ещё раз…</p>'; setTimeout(() => load(n + 1), 2000 * (n + 1)); return; }
     $('#hero').innerHTML = '<p class="wait">Данные сейчас не загрузились. Обновите страницу через минуту.</p>';
