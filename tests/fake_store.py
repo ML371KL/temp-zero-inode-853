@@ -27,7 +27,7 @@ def prices(rg, T, N, vol, mk, start=None, jump=.01, groups=1):
 
 
 def make(root, last='2026-12-21', n=1060, stocks=420, seed=853):
-    root = Path(root); (root / 'hist').mkdir(parents=True, exist_ok=True); (root / 'live').mkdir(exist_ok=True); (root / 'ext').mkdir(exist_ok=True); rg = np.random.default_rng(seed); D = days(last, n); T = len(D); mk = rg.normal(0, [.004, .007], (T, 2))
+    root = Path(root); (root / 'hist').mkdir(parents=True, exist_ok=True); (root / 'live').mkdir(exist_ok=True); (root / 'late').mkdir(exist_ok=True); (root / 'ext').mkdir(exist_ok=True); rg = np.random.default_rng(seed); D = days(last, n); T = len(D); mk = rg.normal(0, [.004, .007], (T, 2))
     ind = [f'Отрасль {i % 14}' for i in range(stocks)]; adr = [i % 7 == 0 for i in range(stocks)]; loc = [('China', 'Japan', 'United Kingdom')[i // 7 % 3] if a else 'United States' for i, a in enumerate(adr)]
     A = dict(stk=dict(t=[f'S{i:03d}' for i in range(stocks)], ex=['NASDAQ' if i % 2 else 'NYSE' for i in range(stocks)], cat=['ADR Common Stock' if a else 'Domestic Common Stock' for a in adr], sec=[''] * stocks, ind=ind, loc=loc, cik=[0] * stocks, name=[f'STOCK {i}' for i in range(stocks)], first=['2020-01-01'] * stocks))
     etf = FUNDS + [f'E{i:02d}' for i in range(40)]; cef = [f'C{i:02d}' for i in range(60)]; A['fnd'] = dict(t=etf + cef, name=etf + [('Muni fund ' if i % 2 else 'Income fund ') + str(i) for i in range(60)], kind=['etf'] * len(etf) + ['cef'] * 60, lev=[False] * (len(etf) + 60), big=[True] * len(etf) + [False] * 60); A['prf'] = dict(t=[f'P{i:02d}-PA' for i in range(70)], name=[f'Pref {i}' for i in range(70)])
@@ -46,7 +46,16 @@ def make(root, last='2026-12-21', n=1060, stocks=420, seed=853):
     dd = np.array(D, 'datetime64[D]'); y = dd.astype('datetime64[Y]').astype(int) + 1970; json.dump(A, open(root / 'assets.json', 'w'))
     for q in np.unique(y):
         np.savez_compressed(root / f'hist/{q}.npz', days=dd[y == q].astype(int), **{k: v[y == q] for k, v in X.items()})
-    ext(root / 'ext', rg, D, X, A, mk)
+    late(root / 'late', np.random.default_rng(seed + 1), D, X); ext(root / 'ext', rg, D, X, A, mk)
+
+
+def late(e, rg, D, X, n=60):
+    """снимки за двадцать минут до закрытия за последние n дней: цена ещё не дошла до закрытия, размах и оборот неполные"""
+    for t in range(len(D) - n, len(D)):
+        Z = {}
+        for g, s in (('stk', .006), ('fnd', .002), ('prf', .003)):
+            C, H, L, V = [X[f'{g}_{f}'][t] for f in 'CHLV']; P = (C * np.exp(rg.normal(0, s, len(C)))).astype(np.float32); Z.update({f'{g}_P': P, f'{g}_H': np.maximum(np.minimum(H, H * (1 + rg.normal(0, s / 3, len(C)))), P).astype(np.float32), f'{g}_L': np.minimum(np.maximum(L, L * (1 + rg.normal(0, s / 3, len(C)))), P).astype(np.float32), f'{g}_V': (V * rg.uniform(.6, .85, len(C))).astype(np.float32)})
+        np.savez_compressed(e / f'{D[t]}.npz', **Z)
 
 
 def ext(e, rg, D, X, A, mk):

@@ -107,7 +107,7 @@ def close():
 
 def day_done(d):
     """всё, что делается один раз после закрытия дня d. Не вышло в 18:30 — повторит ночной прогон, не вышло ночью — утренний: до открытия котировки ещё за вчера"""
-    y, _ = feed.client(); R, _ = feed.snapshot('close'); ingest.day_file(R, d, y)
+    y, _ = feed.client(); R, _ = feed.snapshot('close'); ingest.day_file(R, d, y); p = feed.latest('last', d); soft('снимок до закрытия', ingest.late_file, feed.read(p) if p else None, d)
     from store import Store
     from ctx import Ctx
     soft('выплаты', inputs.divs, R, d); soft('отчёты', inputs.earn, d); soft('ряды Cboe', inputs.series, y, d); soft('фьючерсы VIX', inputs.vx, d); soft('вечер фондов', inputs.eve, y, d)
@@ -170,7 +170,7 @@ def monthly():
     for a, b in zip(P['rules'], Q['rules']):
         x, z = [{r['date']: float(r['y']) for r in csv.DictReader(open(p / f"obs/{a['id']}.csv")) if r['date'] >= cut} for p in (T, OUT)]
         n = [d for d in set(x) ^ set(z) if a['id'] not in build.OPEN] + [d for d in set(x) & set(z) if abs(x[d] - z[d]) > 2e-5 + 2e-2 * abs(x[d])]
-        if n or abs(a['s'] - b['s']) > 1:
+        if n or a['state'] != b['state'] or not a['dash'] and abs(a['s'] - b['s']) > 1:
             bad[a['id']] = (a['s'], b['s'], sorted(n)[:4])
     shutil.rmtree(T); log('месячная сверка: расхождений нет' if not bad else f'месячная сверка: {bad}')
     if bad:

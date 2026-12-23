@@ -44,6 +44,24 @@ def day_file(R, day, client=None):
     return True
 
 
+def late_file(R, day):
+    """снимок за двадцать минут до закрытия → store/late/ДЕНЬ.npz: цена, размах и оборот к этому часу. По нему расчёт отбирает бумаги правил со входом на закрытии — ровно те, что стоят в записи дневника.
+    Снимка нет или он куцый — файла нет: такой день расчёт возьмёт по закрытию с поправкой (rules.LATE)"""
+    p = STORE / f'late/{day}.npz'
+    if p.exists():
+        return False
+    if not R:
+        warn(f'снимка до закрытия за {day} нет: ночные правила посчитаны по закрытию с поправкой'); return False
+    from lists import close_row
+    Q = {q['symbol']: q for q in R}; A = load(STORE / 'assets.json'); X = {}
+    for g in GR:
+        z = np.array([(close_row(Q[symbol(t)], day) if symbol(t) in Q else None) or (np.nan,) * 6 for t in A[g]['t']], np.float32); X.update({f'{g}_{f}': z[:, i] for f, i in (('P', 3), ('H', 1), ('L', 2), ('V', 4))})
+    n, m = int(np.isfinite(X['stk_P']).sum()), int(np.isfinite(np.load(STORE / f'live/{day}.npz')['stk_C']).sum())
+    if n < co.MIN_SHARE * m:
+        warn(f'снимок до закрытия за {day} куцый: {n} бумаг из {m}'); return False
+    p.parent.mkdir(exist_ok=True); t = STATE / f'late-{day}.npz'; np.savez_compressed(t, **X); os.replace(t, p); log(f'снимок до закрытия за {day}: акций {n} из {m}'); return True
+
+
 def differ(R, A, pc, day):
     """у каких акций вчерашнее закрытие по Yahoo не наше: выплату и сплит (отношение больше полутора раз) за расхождение не считаем"""
     Q = {q['symbol']: q for q in R}; o = []
