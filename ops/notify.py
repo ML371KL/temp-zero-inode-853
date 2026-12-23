@@ -16,6 +16,7 @@ usd = lambda v: ('−' if v < 0 else '+') + '$' + f'{abs(v) / 1000:.1f}'.replace
 def text(r, was, t):
     s = r['state']; f = {'не виден': 0, 'вернулся': 1}.get(s); y = ERR.get(r['id'], (None, None))[f] if f is not None else None; m = r.get('m3') or {}
     alone = (f"Последние три месяца сами по себе: {num(m['s'])}% (от {num(m['lo'])} до {num(m['hi'])})" + (f", книга {usd(m['usd'])}" if m.get('usd') is not None else '')).rstrip('.') + '.\n' if m.get('n', 0) >= 5 and m.get('s') is not None else ''
+    own = r.get('own'); alone = (f"У самих сделок правила осталось {num(own['s'])}% (от {num(own['lo'])} до {num(own['hi'])}): слово — по худшему из двух.\n" if own else '') + alone      # сила меряется по широкому срезу, а торгуют другие бумаги
     return (f"🔔 <b>Сила стратегий · {html.escape(r['name'])}: {word(s)}</b>\nБыло: {word(was)}. Осталось {num(r['s'])}% обычной силы (от {num(r['lo'])} до {num(r['hi'])}).\n{alone}<b>Что это значит:</b> {MEAN[s]}\n"
             + (ASK + '\n' if s == 'под вопросом' else f'Ошибка такого сообщения — примерно раз в {y} {"года" if y % 10 in (2, 3, 4) and y not in (12, 13, 14) else "лет"} на это правило.\n' if y else '') + f'\n<a href="{PAGE}#r-{r["id"]}">Открыть панель</a> · {t.astimezone(MSK):%d.%m, %H:%M} МСК')
 

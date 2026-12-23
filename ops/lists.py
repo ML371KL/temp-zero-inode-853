@@ -89,7 +89,7 @@ def morning(day, R, only=MORNING):
     """списки на открытие дня day по ценам до открытия"""
     S, T = shadow(day, R, pre_row, 1); c = Ctx(S); X = Ext(STORE); o = {}; A = {symbol(t): t for t in c.k.t}
     if 'peers' in only:
-        o['peers'] = _book(c, sd.peers(c, t0=T, sane=False), 't', T)
+        o['peers'] = _book(c, sd.peers(c, t0=T), 't', T)
     if 'ssr' in only:
         o['ssr'] = _book(c, sd.ssr(c, t0=T), 't', T)
     if 'gaps' in only:

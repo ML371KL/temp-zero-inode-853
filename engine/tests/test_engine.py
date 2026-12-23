@@ -1,7 +1,7 @@
 """Проверки движка. Запуск: python -m unittest discover -s engine/tests (хранилище — переменная STORE, готовый полный прогон для сверки — OUT).
 Главные: (1) без подглядывания — обрезанные по дате данные дают те же наблюдения, а отбор на закрытии не видит цены закрытия; (2) ежедневный прогон на 1000 днях даёт то же, что полный пересчёт; (3) крупный убыток снижает силу."""
 import copy,csv,os,sys,unittest,datetime as dt; from pathlib import Path; H=Path(__file__).resolve().parents[1]; sys.path.insert(0,str(H)); import numpy as np
-import cal,ctx,filter as ft,states as st,strength as sg,measure as ms,rules as ru,sig_adr as sa,sig_evt as se,sig_fund as sf,sig_hot as sh,build; from store import Store; from ctx import Ctx,rmed,rstd; from ext import Ext
+import cal,ctx,filter as ft,states as st,strength as sg,measure as ms,rules as ru,sig_adr as sa,sig_day as sd,sig_evt as se,sig_fund as sf,sig_hot as sh,build; from store import Store; from ctx import Ctx,rmed,rstd; from ext import Ext
 ROOT=Path(os.environ.get('STORE',H.parent/'research/data/store')); W=lambda f:__import__('warnings').simplefilter('ignore')
 class Math(unittest.TestCase):
     def test_calendar(self):
@@ -69,6 +69,50 @@ class Rules(unittest.TestCase):
             r={x['date']:float(x['y']) for x in csv.DictReader(open(o/f'{i}.csv')) if x['date']>=str(self.D[-120])}; z=self.Z[i]; q={str(self.full.D[t]):y for t,y in zip(z['t'],z['y']) if t>=1000-120}; self.assertEqual(sorted(r),sorted(q),i); np.testing.assert_allclose([r[d] for d in sorted(r)],[q[d] for d in sorted(r)],atol=2e-5,rtol=2e-2,err_msg=i)
     def test_signs(self):
         for i in ru.IDS: z=self.Z[i]; self.assertTrue((np.nan_to_num(z['c'])>=-1e-12).all(),i); self.assertTrue((z['q']>=-1e-12).all(),i); self.assertTrue(np.isfinite(z['y']).all(),i); self.assertTrue((np.abs(z['y'])<1.5).all(),i)
+class Neighbours(unittest.TestCase):
+    """«Соседи»: книга — ровно простое правило C1; слово не лучше, чем у самих сделок C1"""
+    @classmethod
+    def setUpClass(k):
+        W(0); np.seterr(all='ignore'); D=Store(ROOT,'2014-01-01',groups=()).days; k.c=Ctx(Store(ROOT,str(D[-420]))); k.E=sd.peers(k.c); k.cut=Ctx(Store(ROOT,str(D[-420]),str(D[-30])))
+    @staticmethod
+    def plain(c,t):
+        """C1, записанное в лоб по исходному тексту (search2/agents/earnings/rule_C1.py, rule_C2.py), без матриц и кольца: {бумага: ожидаемый ход в ско}"""
+        def cells(d):
+            a,p,v=[np.asarray(z[d-1],float) for z in(c.ADV,c.k.C,c.VOL)]; q=[s for s in range(c.N) if a[s]>=1e6 and p[s]>=2 and np.isfinite(v[s])]
+            if len(q)<200: return {}
+            place=lambda z,k: {s:i*k//len(q) for i,s in enumerate(sorted(q,key=lambda s:(z[s],s)))}; b,g=place(v,10),place(a,3); return {s:(b[s],g[s]) for s in q}
+        def over(m,d,Q):
+            r={s:float(m[d,s]) for s in Q if np.isfinite(m[d,s])}; cl=lambda x: min(max(x,-.5),.5); al=np.mean([cl(x) for x in r.values()]) if r else 0.; G={}
+            for s,x in r.items(): G.setdefault(Q[s],[]).append(cl(x))
+            return {s:x-(np.mean(G[Q[s]]) if len(G[Q[s]])>=8 else al) for s,x in r.items()}
+        H=np.zeros((252,c.N)); cl=lambda x: min(max(x,-.15),.15)
+        for i,d in enumerate(range(t-252,t)):
+            Q=cells(d)
+            for m in(c.ON,c.OC):
+                for s,x in over(m,d,Q).items(): H[i,s]+=cl(x)
+        a,p,v=[np.asarray(z[t-1],float) for z in(c.ADV,c.k.C,c.VOL)]; g=over(c.ON,t,cells(t)); L=[s for s in g if a[s]>=2e7 and p[s]>=5]; Z={s:g[s]/max(v[s],.008) for s in L}; src=sorted((s for s in L if abs(Z[s])>1.5 and .03<abs(g[s])<.5 and a[s]>=3e7),key=lambda s:-a[s])[:150]; o={}
+        if len(L)<300: return o
+        for s in L:
+            if s in src or a[s]<5e7: continue
+            K={j:np.corrcoef(H[:,j],H[:,s])[0,1] for j in src}; b=max((K[j]*min(max(Z[j],-6),6) for j in src if K[j]>.15),key=abs,default=0.)
+            if abs(b)>1.5: o[s]=b
+        return dict(sorted(o.items(),key=lambda x:-abs(x[1]))[:10])
+    def test_book_is_the_plain_rule(self):
+        E,c=self.E,self.c; T=np.unique(E['t']); self.assertGreater(len(T),40)
+        for t in(T[3],T[len(T)//2],T[-1]):
+            P=self.plain(c,int(t)); j=np.flatnonzero(E['t']==t); y={int(E['a'][i]):float(E['e'][i]*E['sd'][i]/c.VOL[t-1,E['a'][i]]) for i in j}; P={s:x for s,x in P.items() if np.isfinite(c.OC[t,s])}; self.assertEqual(set(P),set(y)); [self.assertLess(abs(y[s]/P[s]-1),1e-3) for s in P]
+    def test_book_money(self):
+        """до десяти бумаг по $5 тыс.; деньги дня — ход сделок минус остаток против SPY, комиссия, удар и хедж"""
+        E,c=self.E,self.c; self.assertLessEqual(np.bincount(E['t']).max(),10); self.assertTrue((E['q']==5000).all()); z=ru.FN['peers'](c,None); t=int(E['t'][-1]); j=E['t']==t; a,s,p,A=E['a'][j],E['sd'][j],np.asarray(c.k.C[t-1],float)[E['a'][j]],np.asarray(c.ADV[t-1],float)[E['a'][j]]; big=np.isin(np.array(c.k.A['ex'])[a],['NYSE','NYSEMKT','NYSEARCA'])
+        self.assertAlmostEqual(z['g'][t]*1e5,float((5000*s*np.asarray(c.OC[t],float)[a]).sum()-5000*s.sum()*c.spy['oc'][t]),6); self.assertAlmostEqual(z['c'][t]*1e5,float((5000*(2*(.0054/p+.3e-4)+(np.where(big,8,20)+2)*1e-4*np.sqrt(5000/A/2e-4))).sum()+abs(5000*s.sum())*1e-4),6); self.assertEqual(int(round(z['q'][t]/ru.OWN['peers'])),int(j.sum()))
+    def test_book_has_no_lookahead(self):
+        f=lambda E,n: {(int(t),int(a)):(round(float(x),6),round(float(e),6)) for t,a,x,e in zip(E['t'],E['a'],E['x'],E['e']) if t<n}; n=self.cut.T; P,Q=f(self.E,n),f(sd.peers(self.cut),n); self.assertTrue(P); nm=lambda c,D: {(t,c.k.t[a]):v for (t,a),v in D.items()}; self.assertEqual(nm(self.c,P),nm(self.cut,Q))
+    def test_word_is_not_better_than_the_trades(self):
+        """сделки книги «не видны» — не видно и правило, как бы ни был жив широкий срез; сделки в порядке — слово прежнее; сила и полоса — всегда по срезу"""
+        r=np.random.default_rng(6); n=1300; D=np.busday_offset('2020-01-01',np.arange(n),roll='forward'); t=np.arange(n); y=r.normal(.001,.004,n); w=np.ones(n); K=sg.calibrate(t,y,w,0,n); go=lambda own=None: sg.run(t,y,w,K,D,0,own=own)[0]; A=go(); e=[x[0] for x in A]; bad=go({i:.05 if i<900 else .9 for i in e}); good=go({i:.01 for i in e}); self.assertEqual([x[1:4] for x in A],[x[1:4] for x in bad]); self.assertEqual([x[-1] for x in A],[x[-1] for x in good]); self.assertEqual({x[-1] for x in bad if x[0]>930},{st.DEAD}); self.assertEqual({x[-1] for x in A if x[0]>930},{st.OK})
+    def test_trades_from_money(self):
+        """второй ключ читает сделки книги из денег дня: тот же ход и то же число, что в самих сделках, и после записи в файл"""
+        z=ru.FN['peers'](self.c,None); g,q=[np.array([float(f'{x:.8f}') for x in z[k]]) for k in 'gq']; t,y,n=ms.own(g,q,ru.OWN['peers']); u,i=np.unique(self.E['t'],return_inverse=True); np.testing.assert_array_equal(t,u); np.testing.assert_array_equal(n,np.bincount(i)); np.testing.assert_allclose(y,np.bincount(i,self.E['x'])/np.bincount(i),atol=1e-6)
 class Closing(unittest.TestCase):
     """правила со входом на закрытии: бумаги выбирает снимок 15:40, а не цена, по которой входим"""
     @classmethod

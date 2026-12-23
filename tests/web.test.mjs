@@ -74,6 +74,9 @@ test('карточка: последние месяцы, издержки, де�
   assert.match(c, /за год вышло бы по расчёту \$26,8 тыс\./); assert.match(c, /Сомнение через 3 мес\.<\/b><span>если эффект исчез сегодня; «не виден» — через 6 мес\., в 8 случаях из 10 — до 13</); assert.match(c, /Расчётные сделки 22 дек/); assert.doesNotMatch(c, /NaN|undefined|null/);
   assert.match(p.card('turn').replaceAll('\u2060', '').replaceAll('\u00a0', ' '), /<b>3 наблюдения<\/b><span>для процента мало; книга \+\$2 тыс\. ± 2,6</); assert.doesNotMatch(p.chart('peers'), /NaN|undefined|null/);
 });
+test('«Соседи»: рядом с силой — сами сделки правила; нет их числа — нет и фразы', () => {
+  const own = { own: { s: -5, lo: -40, hi: 30, dead: .6 } }; assert.match(page(seven(6), { more: { peers: own } }).card('peers'), /Сами эти сделки — −5 % обычного \(от −40 до 30\)\. Слово ставится по худшему из двух/); assert.doesNotMatch(page(seven(6)).card('peers'), /Сами эти сделки|undefined|null/);
+});
 test('фраза, которая держится на числе, исчезает вместе с ним', () => {
   const bad = { usd: [-3600, -10800, 2200], loc: { be: 62, usd: [600, -10000, 9000] } }; assert.match(page(seven(6), { more: { adr: bad } }).card('adr'), /При таком отборе сейчас не зарабатывает\. .*с заявкой LOC — \$600/s); assert.doesNotMatch(page(seven(6)).card('adr'), /не зарабатывает/);
   assert.match(page(seven(6)).card('ibit'), /Осеннюю проверку не прошёл; последние три месяца сами по себе — 26 % обычного\./);
