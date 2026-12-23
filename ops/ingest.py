@@ -45,7 +45,11 @@ def day_file(R, day, client=None):
     if gap:
         warn(f'перед {day} пропущено дней: {len(gap)} ({", ".join(map(str, gap[:5]))}) — считаю дальше с пропуском')
     if client:
-        opens(day, R); check_open(day, dict(np.load(p)), A, client)
+        try:                                       # день уже на диске: из-за битого снимка вечер не останавливаем, о неподтверждённых открытиях скажет gather
+            opens(day, R)
+        except Exception as e:
+            log(f'открытия {day}: {e!r}'[:200])
+        check_open(day, dict(np.load(p)), A, client)
     if len(far) > .01 * n and (STORE / f'live/{last}.npz').exists():        # первый день после истории: у истории другой источник закрытий и цены до осенних сплитов, расхождения ожидаемы
         warn(f'вчерашнее закрытие разошлось у {len(far)} бумаг из {n}')
     return True

@@ -124,6 +124,10 @@ class Evening(Case):
         self.start(empty=[DAY]); run.main('close'); at(LAST, '22:40'); self.assertFalse(rebuild.opens(self.bars)); self.assertEqual(self.bars.asked, ['QQQ']); self.bars.empty.clear(); self.bars.n, self.bars.stop = 0, 40; self.assertFalse(rebuild.opens(self.bars)); self.assertGreater(self.got(), 0); n = len(rebuild.OPART.read_text().splitlines()); self.assertEqual(n, 40); self.bars.n, self.bars.stop = 0, 10 ** 9; self.assertTrue(rebuild.opens(self.bars)); self.assertEqual((self.got(), unsure(), rebuild.OPART.exists()), (0, [], False)); self.assertFalse(rebuild.opens(self.bars))
         (STATE / 'opens.json').unlink(); far = self.F.g['stk'].C.copy(); self.F.g['stk'].X['C'] = far * 1.05; self.assertFalse(rebuild.opens(self.bars)); self.F.g['stk'].X['C'] = far; self.assertEqual(unsure(), [DAY]); WARN.clear(); at('2026-12-22', '08:30'); run.lost(); self.assertIn('открытия не подтверждены за 2026-12-18', WARN[-1])      # чужое закрытие — чужая бумага
 
+    def test_torn_snapshot_does_not_stop_the_evening(self):
+        """снимок на диске битый: день, списки на завтра и расчёт на месте, день ждёт рядов"""
+        self.start(); (SNAP / f'{DAY}-1620-open.jsonl.gz').write_bytes(b'obryvok'); self.assertEqual(run.main('close'), 8); self.assertTrue(any(w.startswith('открытия: BadGzipFile') for w in WARN)); self.assertEqual(unsure(), [DAY]); self.assertTrue(list((DIARY / str(LAST)).glob('*.json'))); self.assertEqual(load(OUT / 'panel.json')['asof'], str(DAY))
+
     def test_missing_opens_end_in_words(self):
         """верных открытий так и не нашлось: через 15 торговых дней итог закрыт словами, а не числом"""
         self.put(cal.shift(DAY, -1)); self.start(); run.main('close'); self.assertEqual(journal.results(), 0); at(cal.shift(DAY, 17), '12:00'); self.assertEqual(journal.results(), 1); r = load(DIARY / f'{cal.shift(DAY, -1)}/adr.result.json'); self.assertEqual((r['x'], r['note']), (None, 'нет верных цен открытия'))
