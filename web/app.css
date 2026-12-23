@@ -21,8 +21,8 @@ main{padding:0 var(--g) 80px}
 .kick.b{color:var(--down-ink)}
 .big{font-size:104px;line-height:.95;font-weight:700;letter-spacing:-.04em;white-space:nowrap}
 .big small{display:block;font-size:15px;line-height:1.5;font-weight:400;letter-spacing:0;color:var(--soft);margin-bottom:10px}
-.hero h1{font-size:38px;line-height:1.14;letter-spacing:-.02em;margin:0 0 12px}
-.hero p{margin:0;font-size:17px;color:var(--soft);max-width:660px}
+.hero h1{font-size:38px;line-height:1.14;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+.hero p{margin:0;font-size:17px;color:var(--soft);max-width:660px;text-wrap:pretty}
 
 h2{font-size:24px;letter-spacing:-.01em;margin:56px 0 4px}
 .sub{color:var(--soft);margin:0 0 14px;max-width:760px}
