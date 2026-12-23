@@ -100,15 +100,20 @@ def client():
         log('посредник не ответил:', e); return Direct(), 'прямой'
 
 
+def ask(t, al=None):
+    """под каким именем спрашивать бумагу справочника: сменила тикер — под новым"""
+    al = load(STATE / 'alias.json', {}) if al is None else al; return symbol(al.get(t) or al.get(symbol(t)) or t)
+
+
 def universe(store_days=10):
-    """живые бумаги хранилища (была цена за последние дни) и индексы; стоимости активов фондов — отдельно, navs()"""
+    """живые бумаги хранилища (была цена за последние дни), все бумаги справочника, которые торгуются на бирже сейчас (список недели, assets.py), и индексы; стоимости активов фондов — отдельно, navs()"""
     from store import Store
     D = Store(STORE, groups=()).days; S = Store(STORE, str(D[-store_days]), fields={g: ('C',) for g in ('stk', 'fnd', 'prf')}, trim=False); s = []
     for g in ('stk', 'fnd', 'prf'):
         s += [t for t, k in zip(S.g[g].t, np.isfinite(S.g[g].C).any(0)) if k]
     new = str(now().date() - dt.timedelta(30)); s += [t for t, f in zip(S.g['stk'].t, S.g['stk'].A['first']) if str(f)[:10] >= new]        # только что дописанные: цены у них ещё нет
-    al = load(STATE / 'alias.json', {}); s = [al.get(t, t) for t in s]
-    return sorted({symbol(t) for t in s} | {'^VIX', '^VIX3M', '^GSPC', '^SP500TR'})
+    al = load(STATE / 'alias.json', {}); on = {symbol(t) for t in load(STATE / 'listed.json', [])}; s += [t for t in S.g['stk'].t if ask(t, al) in on]; dead = set(load(STATE / 'retired.json', []))
+    return sorted({ask(t, al) for t in s if t not in dead} | {'^VIX', '^VIX3M', '^GSPC', '^SP500TR'})
 
 
 def navs(y):
@@ -142,7 +147,7 @@ def snapshot(label, syms=None):
 
 
 def read(p):
-    """снимок строками; сменившие тикер бумаги видны и под прежним именем"""
+    """снимок строками; сменившие тикер бумаги видны и под прежним именем. Тикер умершей компании, занятый новой, достаётся только новой: у неё своя запись справочника"""
     with gzip.open(p, 'rt') as f:
         R = [json.loads(x) for x in f]
     al = load(STATE / 'alias.json', {}); Q = {r['symbol']: r for r in R}
@@ -150,6 +155,8 @@ def read(p):
         r = Q.get(symbol(new))
         if r:
             Q[symbol(old)] = {**r, 'symbol': symbol(old)}
+    for t in load(STATE / 'retired.json', []):
+        Q.pop(symbol(t), None)
     return list(Q.values())
 
 

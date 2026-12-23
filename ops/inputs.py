@@ -3,7 +3,7 @@
 import csv, gzip, io, itertools, json, re, shutil, urllib.error, urllib.request
 from common import *
 import numpy as np
-from feed import Shut
+from feed import Shut, ask
 from yahoo import YahooError, symbol
 
 UA = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) tzi-853/1.0', 'Accept': '*/*'}
@@ -46,7 +46,27 @@ def append(name, new, key):
     b = io.StringIO(); csv.DictWriter(b, cols, restval='', extrasaction='ignore', lineterminator='\n').writerows(add); t = b.getvalue().encode(); p = EXT / name; q = p.with_name('.' + name)
     with open(p, 'rb') as f, open(q, 'wb') as g:
         shutil.copyfileobj(f, g); g.write(gzip.compress(t, 6) if name.endswith('.gz') else t); g.flush(); os.fsync(g.fileno())      # gzip из нескольких кусков читается как один
-    os.chmod(q, 0o640); os.replace(q, p); follow(name); return len(add)
+    os.chmod(q, 0o640); os.replace(q, p); follow(name)
+    if name == 'hour.csv.gz':
+        fresh_hours()
+    return len(add)
+
+
+HOUR_BASE = '2026-12-22'                         # таблица часовых баров по этот день лежит вне сервера (ops/hist.sha256)
+
+
+def fresh_hours():
+    """новые строки часовых баров отдельным файлом: в суточную копию сервера идёт он, а не вся таблица"""
+    p = EXT / 'hour-new.csv'
+    if p.exists():
+        with open(p) as f:
+            n = sum(1 for _ in f) - 1
+    else:
+        n = 0
+    with reader('hour.csv.gz') as f:
+        r = csv.reader(f); h = next(r); new = list(itertools.islice((x for x in r if x[1] > HOUR_BASE), n, None))
+    with open(p, 'a') as f:
+        csv.writer(f, lineterminator='\n').writerows(([] if n or p.stat().st_size else [h]) + new)
 
 
 def follow(name):
@@ -169,7 +189,7 @@ def hour(y, S, c, day, limit=250):
     u = u[np.argsort(-A[u])]; m = min(len(u), limit); new, ok = [], 0; rng = '1d' if str(now().date()) == str(day) else '5d'
     for j in u[:limit]:
         try:
-            _, b, _, sp = y.chart(symbol(k.t[j]), interval='60m', rng=rng)
+            _, b, _, sp = y.chart(ask(k.t[j]), interval='60m', rng=rng)
         except Shut as e:
             log(e); break
         except (YahooError, KeyError, IndexError, TypeError):
@@ -184,13 +204,14 @@ def hour(y, S, c, day, limit=250):
     append('hour.csv.gz', new, ('ticker', 'date')); seen('hour', day)
 
 
-def hours(y, back=4):
-    """первый час всех дней, которых ещё нет, не дальше четырёх торговых дней назад: старше часовых баров уже не отдают"""
+def hours(y, d=None, back=4):
+    """первый час дня d или всех дней, которых ещё нет, не дальше четырёх торговых дней назад: старше часовых баров уже не отдают"""
     from store import Store
     from ctx import Ctx
     D = Store(STORE, groups=()).days; lim = str(cal.shift(last_open(), -back))
-    for d in [str(x) for x in D[-back - 1:] if str(x) > (seen('hour') or '') and str(x) >= lim]:
-        S = Store(STORE, str(D[max(0, len(D[D <= np.datetime64(d)]) - 140)]), d, groups=('stk', 'fnd')); hour(y, S, Ctx(S), d); del S
+    for d in [d] if d else [str(x) for x in D[-back - 1:] if str(x) > (seen('hour') or '') and str(x) >= lim]:
+        if d >= lim:
+            S = Store(STORE, str(D[max(0, len(D[D <= np.datetime64(d)]) - 140)]), d, groups=('stk', 'fnd')); hour(y, S, Ctx(S), d); del S
 
 
 # ---------- покупки инсайдеров: открытые данные панели 840
@@ -226,25 +247,28 @@ def insiders(day):
         log(f'лента 840 ещё не дошла до {day}'); return False
     D = np.array(cal.days(dt.date(2024, 1, 2), dt.date.fromisoformat(str(day))), 'datetime64[D]'); al = {symbol(v): k for k, v in load(STATE / 'alias.json', {}).items()}
     for x in q:
-        x['t'] = al.get(x['t'], x['t'])
-    taken = {z['date']: [r['t'].replace('-', '.') for r in z['rows'] if r['main']][:3] for z in m['days']}      # бот берёт первые три строки основного списка; точных тикеров его сделок в открытых данных нет
+        x['t'] = al.get(symbol(x['t']), x['t'])
+    taken = {z['date']: [al.get(symbol(r['t']), r['t']).replace('-', '.') for r in z['rows'] if r['main']][:3] for z in m['days']}      # бот берёт первые три строки основного списка; точных тикеров его сделок в открытых данных нет
     prev = {r['ticker']: r['date'] for r in have if r['date'] >= '2024-01-02'}; A = load(STORE / 'assets.json')['stk']; bad = {r['ticker'] for r in have if r['bad'] == '1'}; new = [r for r in ins_rows([x for x in q if last < x['fdate'] <= str(day)], taken, prev, D, A, bad) if last < r['date'] <= str(day)]
     k = append('ins.csv', new, ('ticker', 'date')); seen('ins', day); log(f'покупки инсайдеров: +{k}, до {day}'); return True
 
 
 # ---------- выплаты и отчёты: из ежедневных снимков
 def divs(R, day):
-    """крупные выплаты с экс-датой day: доля вчерашней цены. Объявленные вперёд — в divs_next.json, это список дневника"""
-    import collect as co
-    A = {symbol(t): t for t in load(STORE / 'assets.json')['stk']['t']}; new = []
+    """крупные выплаты с экс-датой day: доля вчерашней цены. Объявленные вперёд — в divs_next.json, это список дневника.
+    В событиях Yahoo есть не все выплаты, а вчерашнее закрытие он уменьшает на каждую: разница с нашим закрытием от 2 до 15 % без события — тоже выплата"""
+    import collect as co, ingest
+    A = {symbol(t): t for t in load(STORE / 'assets.json')['stk']['t']}; new, quiet = [], []; pc, last = ingest.prev_close(dt.date.fromisoformat(str(day))); own = (STORE / f'live/{last}.npz').exists() and str(cal.nxt(last)) == str(day); C = dict(zip(A.values(), pc['stk'])) if own else {}
     for q in R:
         if q.get('quoteType') != 'EQUITY' or q['symbol'] not in A or not q.get('regularMarketPreviousClose'):
             continue
-        d, _ = co.actions(q, dt.date.fromisoformat(str(day))); f = d / (q['regularMarketPreviousClose'] + d)
+        p = q['regularMarketPreviousClose']; d, sp = co.actions(q, dt.date.fromisoformat(str(day))); f = d / (p + d); c = C.get(A[q['symbol']], np.nan)
+        if not d and sp == 1 and p > 1 and np.isfinite(c) and .02 < 1 - p / c < .15 and q.get('regularMarketTime') and str(day_of(q['regularMarketTime'])) == str(day):
+            f = 1 - p / float(c); quiet.append(A[q['symbol']])
         if f > .02:
             new.append(dict(ticker=A[q['symbol']], date=str(day), frac=round(f, 5)))
     k = append('divs.csv', sorted(new, key=lambda r: r['ticker']), ('ticker', 'date')); seen('divs', day)
-    dump(STATE / 'divs_next.json', [[A[t], d, round(f, 5)] for t, d, f in co.upcoming([q for q in R if q.get('quoteType') == 'EQUITY']) if t in A and f > .02 and d > str(day)]); log(f'выплаты: +{k}')
+    dump(STATE / 'divs_next.json', [[A[t], d, round(f, 5)] for t, d, f in co.upcoming([q for q in R if q.get('quoteType') == 'EQUITY']) if t in A and f > .02 and d > str(day)]); log(f'выплаты: +{k}, из них без события у Yahoo: {len(quiet)} {quiet[:5]}')
 
 
 def reaction(ts):

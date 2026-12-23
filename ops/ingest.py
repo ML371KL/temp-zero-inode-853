@@ -1,10 +1,10 @@
 """Файл дня: снимок после закрытия → store/live/ГГГГ-ММ-ДД.npz. Записанные цены не меняются; в тот же прогон, до расчёта, выбрасываются подозрительные открытия, позже дописывается пустая стоимость активов фондов (она выходит вечером или утром)."""
-import json, re
+import re
 from common import *
 import numpy as np
 import collect as co
 from store import Store
-from feed import Shut
+from feed import Shut, ask
 from yahoo import YahooError, symbol
 
 GR = ('stk', 'fnd', 'prf')
@@ -69,7 +69,7 @@ def check_open(day, X, A, y, limit=40):
     u = np.flatnonzero((g > .12) & (dv > 3e6)); u = u[np.argsort(-dv[u])]; bad, n = [], 0
     for j in u[:limit]:
         try:
-            _, b, _, _ = y.chart(symbol(A['stk']['t'][j]), interval='1m', rng='1d')
+            _, b, _, _ = y.chart(ask(A['stk']['t'][j]), interval='1m', rng='1d')
         except Shut as e:
             log(e); break
         except (YahooError, KeyError, IndexError, TypeError):
@@ -80,6 +80,24 @@ def check_open(day, X, A, y, limit=40):
     if bad:
         amend(day, lambda Z: Z['stk_O'].__setitem__(bad, np.nan))
     log(f'подозрительных открытий {len(u)}, проверено {n}, выброшено {len(bad)} {[A["stk"]["t"][j] for j in bad[:8]]}'); return [A['stk']['t'][j] for j in bad]
+
+
+def final_open(R, day):
+    """окончательные открытия дня: вечером Yahoo на несколько часов подменяет часть из них, к утру возвращает. До этой поправки наблюдения и итоги дня в дневник не пишутся.
+    Выброшенное вечером открытие возвращается, только если разрыв перестал быть подозрительным"""
+    A = load(STORE / 'assets.json'); Q = {q['symbol']: q for q in R}; Z = dict(np.load(STORE / f'live/{day}.npz')); n = big = 0; w = []
+    for g in GR:
+        O, H, L, P = [Z[f'{g}_{f}'] for f in 'OHLP']
+        for i, t in enumerate(A[g]['t'][:len(O)]):
+            q = Q.get(symbol(t)); o = q and q.get('regularMarketOpen')
+            if not o or not np.isfinite(H[i]) or day_of(q.get('regularMarketTime') or 0) != day or not L[i] * .999 <= o <= H[i] * 1.001 or np.float32(o) == O[i] or not np.isfinite(O[i]) and abs(o / P[i] - 1) > .12:
+                continue
+            d = abs(o / O[i] - 1) if np.isfinite(O[i]) else 1.; O[i] = o; n += 1; big += d > .002
+            if d > .002 and g == 'stk':
+                w.append(t)
+    if n:
+        amend(day, lambda X: X.update({f'{g}_O': Z[f'{g}_O'] for g in GR}))
+    log(f'открытия {day}: поправлено {n}, из них больше чем на 0,2 % — {big} {w[:8]}'); seen('open', day)
 
 
 def fill_nav(R):
@@ -102,6 +120,40 @@ def fill_nav(R):
         m = int(np.isfinite(N).sum()); log(f'стоимость активов за {d}: +{k}, всего {m}')
         if m > 150:
             seen('nav', d)
+
+
+def nav_holes(n=20):
+    """дни, за которые стоимость активов есть меньше чем у 60 % обычного числа фондов; последний день не в счёт — она дойдёт утром"""
+    D = Store(STORE, groups=()).days[-max(n, 20):]; N = np.isfinite(Store(STORE, str(D[0]), groups=('fnd',), fields={'fnd': ('N',)}, trim=False).g['fnd'].N).sum(1); return [d.astype(object) for d, k in zip(D[:-1], N[:-1]) if k < .6 * np.median(N)]
+
+
+def nav_charts(y):
+    """стоимость активов не пришла ни вечером, ни утром: взять её из рядов по одному фонду, пока она не понадобилась правилу (через день)"""
+    H = [h for h in nav_holes(5) if h > last_open() - dt.timedelta(27)]
+    if not H:
+        return
+    A = load(STORE / 'assets.json')['fnd']; got = {h: {} for h in H}
+    for i, t in enumerate(A['t']):
+        if A['kind'][i] == 'cef' and len(t) <= 4:
+            try:
+                _, b, _, _ = y.chart(f'X{t}X', rng='1mo')
+            except Shut as e:
+                log(e); break
+            except (YahooError, KeyError, IndexError, TypeError):
+                continue
+            for q in b:
+                if day_of(q[0]) in got:
+                    got[day_of(q[0])][i] = q[4]
+    for h, v in got.items():
+        def put(X):
+            for i, x in v.items():
+                if i < len(X['fnd_N']) and not np.isfinite(X['fnd_N'][i]):
+                    X['fnd_N'][i] = x
+        if v:
+            amend(h, put)
+        log(f'стоимость активов за {h} из рядов: {len(v)}')
+        if len(v) > 150:
+            seen('nav', h)
 
 
 def gone(R, A, pc, X, day):
@@ -133,12 +185,12 @@ def verify(R, day):
         raise Alarm(f'сверка закрытий {day}: сверено {n}, разошлись {b}')
 
 
-def etalon(y, day, k=200):
-    """выборочная сверка файла дня с рядом Yahoo по одной бумаге: открытие и закрытие, б.п."""
+def etalon(y, day, k=150):
+    """сверка файла дня с рядами Yahoo по одной бумаге. Делается наутро: вечером ряд и котировка — один и тот же ответ, и сверка всегда сходится. Открытие или закрытие совпало меньше чем у 95 % — тревога"""
     S = Store(STORE, str(day), str(day), fields={g: ('O', 'C') for g in GR}, trim=False); G = S.g['stk']; u = np.flatnonzero(np.isfinite(G.C[-1])); rg = np.random.default_rng(int(str(day).replace('-', ''))); o = []
     for i in rg.choice(u, min(k, len(u)), replace=False):
         try:
-            _, b, _, _ = y.chart(symbol(G.t[i]), rng='5d')
+            _, b, _, _ = y.chart(ask(G.t[i]), rng='5d')
         except Shut:
             break
         except (YahooError, KeyError, IndexError, TypeError):
@@ -146,6 +198,9 @@ def etalon(y, day, k=200):
         q = next((x for x in b if day_of(x[0]) == day), None)
         if q and q[4]:
             o.append((G.t[i], round((float(G.C[-1, i]) / q[4] - 1) * 1e4, 1), round((float(G.O[-1, i]) / q[1] - 1) * 1e4, 1) if q[1] and np.isfinite(G.O[-1, i]) else None))
-    if len(o) < 20:
-        log(f'сверка с рядами: ответили {len(o)} бумаг — судить не по чему'); return None
-    c = np.abs([x[1] for x in o]); p = STATE / 'etalon.json'; z = load(p, {}); w = dt.datetime.fromtimestamp((STORE / f'live/{day}.npz').stat().st_mtime, NY); z.setdefault(str(day), {}); z[str(day)] = dict(written=z[str(day)].get('written') or f'{w:%Y-%m-%d %H:%M}', n=len(o), close1=round(float((c <= 1).mean()), 4), open1=round(float(np.mean([abs(x[2]) <= 1 for x in o if x[2] is not None])), 4), worst=sorted(o, key=lambda x: -abs(x[1]))[:5]); dump(p, z); log('сверка с рядами по одной бумаге:', z[str(day)]); return z[str(day)]
+    if len(o) < 40:
+        raise Alarm(f'сверка файла дня с рядами не состоялась: ответили {len(o)} бумаг из {k}')
+    ok = lambda j: round(float(np.mean([abs(x[j]) <= 1 for x in o if x[j] is not None])), 4); p = STATE / 'etalon.json'; z = load(p, {}); w = dt.datetime.fromtimestamp((STORE / f'live/{day}.npz').stat().st_mtime, NY)
+    z[str(day)] = dict(written=f'{w:%Y-%m-%d %H:%M}', n=len(o), close1=ok(1), open1=ok(2), worst=sorted(o, key=lambda x: -max(abs(x[1]), abs(x[2] or 0)))[:5]); dump(p, dict(sorted(z.items())[-250:])); log('сверка с рядами по одной бумаге:', z[str(day)])
+    if min(ok(1), ok(2)) < .95:
+        raise Alarm(f'файл дня {day} разошёлся с рядами: закрытий совпало {ok(1):.0%}, открытий {ok(2):.0%}')

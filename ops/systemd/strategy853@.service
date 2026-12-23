@@ -47,4 +47,4 @@ CPUQuota=100%
 # Письма о смене состояния отправляет отдельный помощник: у расчёта ключа бота нет.
 ExecStopPost=-+/usr/bin/python3 /usr/local/lib/strategy853/ops/send.py
 # Мост тревог: приходят и «упал», и «снова проходит».
-ExecStopPost=-+/usr/local/sbin/dash-alert %n
+ExecStopPost=-+/bin/bash /usr/local/lib/strategy853/ops/alert.sh %n

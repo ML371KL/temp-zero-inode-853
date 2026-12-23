@@ -64,6 +64,11 @@ def shadow(day, R=None, row=None, ahead=11):
     return S, n - 1
 
 
+def share(day, R, row):
+    """у какой доли акций, торговавшихся в последний записанный день, снимок даёт пригодную котировку"""
+    D = Store(STORE, end=str(day - cal.D1), groups=()).days; G = Store(STORE, str(D[-1]), str(D[-1]), groups=('stk',), fields={'stk': ('C',)}).g['stk']; Q = {q['symbol']: q for q in R}; T = [symbol(t) for t in G.t]; return sum(t in Q and row(Q[t], day) is not None for t in T) / max(len(T), 1)
+
+
 def _book(c, E, on, t, n=40):
     """сделки книги с входом t0 (on='t0') или днём выхода t (on='t')"""
     j = np.flatnonzero((E[on] == t) & (E['q'] > 0)); j = j[np.argsort(-E['q'][j], kind='stable')][:n]
