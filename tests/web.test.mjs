@@ -89,3 +89,9 @@ test('дневник: счёт новой версии отдельно, зап�
   let p = page(seven(6), { diary: { rows, count: { version: '1.1.0', since: '2026-12-28', all: 1, ok: 1, late: 0, missed: 0 } } }); assert.equal(p.el['#dy'].innerHTML.match(/по версии 1\.0\.0/g).length, 1); assert.match(p.el['#dn'].innerHTML, /^Счёт версии 1\.1\.0 с 28 дек: записей 1, до срока — 1/);
   p = page(seven(6), { diary: { rows, count: { version: '1.1.0', since: null, all: 0, ok: 0, late: 0, missed: 0 } } }); assert.match(p.el['#dn'].innerHTML, /^Счёт версии 1\.1\.0 начнётся с её первой записи\./);
 });
+test('замер вместо расчёта: пометка под шкалой, карточка ловушек и группа «Ждут данных» говорят о том, что есть', () => {
+  const m = { cost_src: 'замер' }, p = page(seven(6), { more: { peers: m, ins: m, adr: m, report: { ...m, cost_text: 'по настоящим ценам аукциона', note: 'Деньги не доказаны.' } } });
+  assert.match(p.el['#best'].innerHTML, /издержки пока по расчёту: «Фонды», «Стык» и «Перебалансировка»; у остальных — замер</); assert.match(page(seven(6), { more: { peers: m } }).el['#best'].innerHTML, /издержки пока по расчёту, кроме: «Соседи»</); assert.doesNotMatch(page(seven(7), { more: Object.fromEntries(BEST.map(b => [b[0], m])) }).el['#best'].innerHTML, /по расчёту/);
+  assert.match(p.card('report'), /Издержки, замер по настоящим ценам аукциона/); assert.match(p.card('report'), /class="note">Деньги не доказаны\./); assert.match(p.card('cef'), /Издержки, расчёт/);
+  assert.match(p.run(`NOTE.traps({ cost_src: 'замер' })`), /^Исполнение проверено на заявках близкого правила/); assert.match(p.run(`NOTE.traps({ cost_src: 'расчёт' })`), /ещё не измерены/); assert.doesNotMatch(readFileSync(new URL('../web/index.html', import.meta.url), 'utf8'), /не измерены заявки/);
+});
