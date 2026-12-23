@@ -136,12 +136,12 @@ class Lost(Case):
 
     def test_day_without_net_asset_values(self):
         """стоимость активов не пришла вовсе: наблюдение «дешёвых фондов» по ней не пишется; ряды её дали — записано то же, что без сбоя"""
-        o = STATE / 'nav'; shutil.rmtree(o, ignore_errors=True); shutil.copytree(OUT, o); W = [cal.shift(LAST, -k) for k in (3, 2, 1, 0)]; full = self.obs(o, 'cef'); true = dict(zip(W, Store(STORE, str(W[0]), trim=False).g['fnd'].N.copy())); keep = true[W[0]]; R = [[q for q in quotes(d) if q['quoteType'] != 'MUTUALFUND'] for d in W]; f = o / 'obs/cef.csv'; f.write_text('\n'.join(x for x in f.read_text().split('\n') if x[:10] < str(W[0]) or x[:4] == 'date') + '\n'); self.drop(*W); [seen(k, LAST) for k in ('cboe', 'eve', 'vx', 'ins', 'hour', 'open')]
+        o = STATE / 'nav'; shutil.rmtree(o, ignore_errors=True); shutil.copytree(OUT, o); W = [cal.shift(LAST, -k) for k in (3, 2, 1, 0)]; full = self.obs(o, 'cef'); true = dict(zip(W, Store(STORE, str(W[0]), trim=False).g['fnd'].N.copy())); keep = true[W[0]]; R = [[q for q in quotes(d) if q['quoteType'] != 'MUTUALFUND'] for d in W]; f = o / 'obs/cef.csv'; f.write_text('\n'.join(x for x in f.read_text().split('\n') if x[:10] < str(W[0]) or x[:4] == 'date') + '\n'); self.drop(*W); [seen(k, LAST) for k in ('cboe', 'eve', 'vx', 'ins', 'hour')]; seen('open', W[2])
         for d, q in zip(W, R):
             os.environ['S853_NOW'] = f'{d}T18:40'; ingest.day_file(q, d)
         for d in W[1:]:
             ingest.amend(d, lambda X, d=d: X.update(fnd_N=true[d]))
-        self.assertEqual(ingest.nav_holes(), [W[0]]); self.calc(o); self.assertNotIn(str(W[2]), {x[:10] for x in self.obs(o, 'cef')}); self.assertIn(str(W[3]), {x[:10] for x in self.obs(o, 'cef')}); A = load(STORE / 'assets.json')['fnd']['t']
+        self.assertEqual(ingest.nav_holes(), [W[0]]); self.calc(o); self.assertEqual(load(o / 'sig/cef.json')['last'][0][0], str(LAST)); self.assertLess(self.obs(o, 'cef')[-1][:10], str(LAST)); seen('open', LAST); self.calc(o); self.assertNotIn(str(W[2]), {x[:10] for x in self.obs(o, 'cef')}); self.assertIn(str(W[3]), {x[:10] for x in self.obs(o, 'cef')}); A = load(STORE / 'assets.json')['fnd']['t']
 
         class Y:
             def chart(s, sym, **k):

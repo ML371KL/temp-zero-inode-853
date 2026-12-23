@@ -103,7 +103,7 @@ def wait_for(H, V, f):
     Такие наблюдения не пишем: дневник не правится задним числом. Соберут день — допишутся сами.
     H — дни без цен, V — дни без стоимости активов: ею «дешёвые фонды» выбирают через день. f — build.add_obs"""
     def add(out, k, D, z, al):
-        bad = {str(d) for h in H for d in D[D > np.datetime64(h)][:SPAN.get(k, 1)]} | ({str(d) for h in V for d in D[D > np.datetime64(h)][1:2]} if k == 'cef' else set()); m = np.array([str(D[t]) not in bad for t in z['t']], bool); return f(out, k, D, {**z, **{q: z[q][m] for q in 'tyn'}}, al)
+        bad = {str(d) for h in H for d in D[D > np.datetime64(h)][:SPAN.get(k, 1)]} | ({str(d) for h in V for d in D[D > np.datetime64(h)][1:2]} if k == 'cef' else set()); m = np.array([str(D[t]) not in bad for t in z['t']], bool); w = {**z, **{q: z[q][m] for q in 'tyn'}}; r = f(out, k, D, w, al); z['open'] = w['open']; return r       # open — предварительные наблюдения последнего дня: их показывает страница
     return add
 
 

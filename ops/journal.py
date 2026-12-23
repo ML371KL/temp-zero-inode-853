@@ -56,12 +56,12 @@ def cutoff(moment, entry):
 
 def record(moment, entry, lists, exits, snap=None, note=''):
     """записать списки одного момента: по файлу на правило со сделками и один общий — о правилах без сделок"""
-    repair(); d = book(); fp = {'снимок': hashlib.sha256(Path(snap).read_bytes()).hexdigest()} if snap else {}; live = sorted((STORE / 'live').glob('????-??-??.npz')); fp.update({'день': live[-1].stem} if live else {}); code = K['code_sha256'][:12]; done = []
+    repair(); d = book(); fp = {'снимок': hashlib.sha256(Path(snap).read_bytes()).hexdigest()} if snap else {}; live = sorted((STORE / 'live').glob('????-??-??.npz')); fp.update({'день': live[-1].stem} if live else {}); code = K['code_sha256'][:12]; done = []; old = {r['f'] for r in d.lines()}      # имя, занятое в цепочке, второй раз не берём, даже если файл утрачен вместе с сервером
     for k, items in lists.items():
-        if items and not (d.r / str(entry) / f'{k}.json').exists():
+        if items and f'{entry}/{k}.json' not in old:
             cut = close_time(dt.date.fromisoformat(str(entry))).isoformat() if k == 'ibit' else cutoff(moment, entry); done.append(d.intent(k, K['version'], code, str(entry), str(exits[k]), cut, items, {**fp, 'соль': secrets.token_hex(16)}, note))
     empty = sorted(k for k, v in lists.items() if not v); n = f'empty-{moment}'
-    if empty and not (d.r / str(entry) / f'{n}.json').exists():
+    if empty and f'{entry}/{n}.json' not in old:
         done.append(d.intent(n, K['version'], code, str(entry), str(entry), cutoff(moment, entry), [], fp, (f'{FEW}; ' if FEW in note else '') + 'сделок нет: ' + ', '.join(empty)))
     for p, s in done:
         log('запись', p.parent.name, p.stem, '·', d.status(p), '·', ', '.join(f'{a} {b:%H:%M:%S}' if b else f'{a} молчит' for a, b in s))
@@ -81,7 +81,7 @@ def restamp():
 
 def results():
     """итог сделки — отдельным файлом, когда выход уже в хранилище. Ход книги до издержек, доля; у правил против рынка — за вычетом фонда малых IWM"""
-    d = book(); D = [str(x) for x in Store(STORE, groups=()).days]; last = D[-1]; todo = [(p, o) for p, o in records(d) if o['items'] and o['exit'] <= last and not p.with_name(p.stem + '.result.json').exists()]
+    d = book(); D = [str(x) for x in Store(STORE, groups=()).days]; last = D[-1]; old = {r['f'] for r in d.lines()}; todo = [(p, o) for p, o in records(d) if o['items'] and o['exit'] <= last and f'{p.parent.name}/{p.stem}.result.json' not in old]
     if not todo:
         return 0
     first = min(o['entry'] for _, o in todo); S = Store(STORE, D[max(0, D.index(first) - 2)] if first in D else first, last, trim=False); T = {t: (g, i) for g in ('prf', 'fnd', 'stk') for i, t in enumerate(S.g[g].t)}; ix = {str(x): i for i, x in enumerate(S.days)}; X = Ext(STORE); n = 0

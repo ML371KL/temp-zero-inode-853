@@ -123,18 +123,18 @@ def fill_nav(R):
 
 
 def nav_holes(n=20):
-    """дни, за которые стоимость активов есть меньше чем у 60 % обычного числа фондов; последний день не в счёт — она дойдёт утром"""
-    D = Store(STORE, groups=()).days[-max(n, 20):]; N = np.isfinite(Store(STORE, str(D[0]), groups=('fnd',), fields={'fnd': ('N',)}, trim=False).g['fnd'].N).sum(1); return [d.astype(object) for d, k in zip(D[:-1], N[:-1]) if k < .6 * np.median(N)]
+    """дни, за которые стоимость активов есть меньше чем у 90 % обычного числа фондов; последний день не в счёт — она дойдёт утром"""
+    D = Store(STORE, groups=()).days[-max(n, 20):]; N = np.isfinite(Store(STORE, str(D[0]), groups=('fnd',), fields={'fnd': ('N',)}, trim=False).g['fnd'].N).sum(1); return [d.astype(object) for d, k in zip(D[:-1], N[:-1]) if k < .9 * np.median(N)]
 
 
 def nav_charts(y):
     """стоимость активов не пришла ни вечером, ни утром: взять её из рядов по одному фонду, пока она не понадобилась правилу (через день)"""
-    H = [h for h in nav_holes(5) if h > last_open() - dt.timedelta(27)]
+    H = [h for h in nav_holes() if h > last_open() - dt.timedelta(27)]
     if not H:
         return
-    A = load(STORE / 'assets.json')['fnd']; got = {h: {} for h in H}
+    A = load(STORE / 'assets.json')['fnd']; got = {h: {} for h in H}; S = Store(STORE, str(cal.shift(H[0], -5)), groups=('fnd',), fields={'fnd': ('N',)}, trim=False); N = np.isfinite(S.g['fnd'].N); lack = N.any(0) & ~N[[S.idx(str(h)) for h in H]].all(0)      # у кого в эти дни пусто, а рядом есть
     for i, t in enumerate(A['t']):
-        if A['kind'][i] == 'cef' and len(t) <= 4:
+        if A['kind'][i] == 'cef' and len(t) <= 4 and lack[i]:
             try:
                 _, b, _, _ = y.chart(f'X{t}X', rng='1mo')
             except Shut as e:
