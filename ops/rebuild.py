@@ -25,9 +25,7 @@ def todo(day):
     """[(группа, номер, что спросить)]: сначала фонды — их мало, а правил на них много, — потом акции и префы по обороту"""
     A = load(STORE / 'assets.json'); al = load(STATE / 'alias.json', {}); D = Store(STORE, groups=()).days; a = [str(x) for x in D if x < np.datetime64(day)][-10:]; S = Store(STORE, a[0], fields={g: ('C', 'V') for g in GR}, trim=False); o = {}
     for g in GR:
-        with np.errstate(all='ignore'):
-            m = np.nanmax(S.g[g].C * S.g[g].V, 0)
-        o[g] = [(g, int(i), ask(A[g]['t'][i], al)) for i in np.argsort(-np.nan_to_num(m, nan=-1), kind='stable') if np.isfinite(m[i])]
+        m = np.nan_to_num(S.g[g].C * S.g[g].V, nan=-1).max(0); o[g] = [(g, int(i), ask(A[g]['t'][i], al)) for i in np.argsort(-m, kind='stable') if m[i] >= 0]
     return o['fnd'] + [('nav', i, 'X' + A['fnd']['t'][i] + 'X') for _, i, _ in o['fnd'] if A['fnd']['kind'][i] == 'cef' and len(A['fnd']['t'][i]) <= 4] + o['stk'] + o['prf']
 
 
