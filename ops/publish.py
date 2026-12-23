@@ -78,6 +78,11 @@ def no_data(P, sig=None):
     return late, dead
 
 
+def closed(day, ahead=500):
+    """будни, когда биржа закрыта: по ним страница сама считает, сколько торговых дней нет данных"""
+    a = dt.date.fromisoformat(day); return [str(d) for d in (a + dt.timedelta(i) for i in range(ahead)) if d.weekday() < 5 and not cal.is_open(d)]
+
+
 def build(out=None, diary=None, with_ref=True):
     """один JSON для страницы"""
     out = Path(out or OUT); P = load(out / 'panel.json')
@@ -86,7 +91,7 @@ def build(out=None, diary=None, with_ref=True):
     keep = ('weekly', 'months', 'last', 'trades', 'states', 'be')
     S = {r['id']: {k: v for k, v in load(out / f"sig/{r['id']}.json").items() if k in keep} for r in P['rules']}
     late, dead = no_data(P, S); notes = {r: WHY[i] for r, i in RULE_INPUT.items() if i in WHY and r in late}
-    o = dict(v=1, at=utc().isoformat(timespec='seconds').replace('+00:00', 'Z'), panel=P, sig=S, ref=ref840() if with_ref else None, diary=diary or dict(rows=[], count={}), late=late, nodata=dead, notes=notes, stale=P['asof'] < str(cal.shift(last_open(), -1)))
+    o = dict(v=1, at=utc().isoformat(timespec='seconds').replace('+00:00', 'Z'), panel=P, sig=S, ref=ref840() if with_ref else None, diary=diary or dict(rows=[], count={}), late=late, nodata=dead, notes=notes, stale=P['asof'] < str(cal.shift(last_open(), -1)), closed=closed(P['asof']))
     json.dumps(o, allow_nan=False)                # NaN страница не прочтёт
     return o
 

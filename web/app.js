@@ -35,19 +35,41 @@ const nm = a => a.map(r => '«' + esc(r.name) + '»').join(', ');
 const pays = r => r.be == null ? 'издержки не измерены' : r.lo > r.be ? 'окупается' : r.hi < r.be ? 'не окупается' : 'на грани';
 const money = r => (r.be != null && r.grp !== 'best' && r.cost_src !== 'замер' ? 'по расчёту ' : '') + pays(r);
 
+const live = r => r.state === 'жив' || r.state === 'вернулся';
+
+/* сколько торговых дней уже закрылось после последнего дня данных. Считает страница: вставшая панель сама о себе не скажет */
+const STAND = 3;                                                          // столько — и это главное сообщение экрана
+function gap(t = new Date()) {
+  const z = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(t).map(q => [q.type, q.value]));
+  const today = `${z.year}-${z.month}-${z.day}`, off = X.closed || [], q = new Date(P.asof + 'T12:00:00Z');
+  for (let n = 0; ;) {
+    q.setUTCDate(q.getUTCDate() + 1);
+    const s = q.toISOString().slice(0, 10);
+    if (s > today || s === today && +z.hour < 20) return n;                // к 20:00 по Нью-Йорку день уже должен быть на странице
+    if (q.getUTCDay() % 6 && !off.includes(s)) n++;
+  }
+}
+
 function hero() {
-  const B = by('best'), G = by('gone'), is = s => B.filter(r => r.state === s);
-  const alive = B.filter(r => r.state === 'жив' || r.state === 'вернулся'), pay = alive.filter(r => pays(r) === 'окупается'), edge = alive.length - pay.length;
-  const bad = is('не виден'), wk = is('слабеет'), lw = is('мало'), gd = G.filter(r => r.state === 'не виден'), gb = G.filter(r => r.state === 'вернулся');
-  const weak = B.map(r => r.s).sort((a, b) => a - b)[B.length >> 1] < 90;
-  const h1 = bad.length ? 'Часть сигналов пропала' : wk.length ? 'Есть сигнал, который слабеет'
-    : 'Главные сигналы живы' + (!edge ? ' и уверенно окупаются' : !pay.length ? ', но денег уверенно не даёт ни один' : `, но деньги уверенно ${pay.length === 1 ? 'даёт' : 'дают'} только ${NUM[pay.length] || pay.length}`);
-  const tail = pay.length && edge ? `у ${GEN[edge] || edge} издержки на грани` : '';
-  const p = (weak ? 'Большинство слабее обычного' + (tail ? ', ' + tail : '') + '. ' : tail ? tail[0].toUpperCase() + tail.slice(1) + '. ' : '')
-    + (lw.length ? `По ${lw.length === 1 ? 'одному' : lw.length} — ${nm(lw)} — данных мало. ` : '')
-    + (gb.length ? 'Вернулся: ' + nm(gb) + '. ' : 'Из провалившихся осенью никто не вернулся' + (gd.length ? `: ${nm(gd)} не видны.` : '.'));
-  $('#hero').innerHTML = `<div class="kick ${bad.length ? 'b' : wk.length ? 'w' : ''}">${bad.length ? 'Пропал: ' + nm(bad) : wk.length ? 'Слабеет: ' + nm(wk) : 'Ни один из лучших не пропал'}</div>`
-    + `<div class="big"><small>Лучшие сигналы, которые живы</small>${alive.length} из ${B.length}<em>издержки уверенно покрыты у ${pay.length} из ${alive.length}</em></div><div><h1>${h1}</h1><p>${p}</p></div>`;
+  const B = by('best'), G = by('gone'), N = B.length, n = gap(), show = (c, kick, small, big, em, h1, p) => {
+    $('#hero').innerHTML = `<div class="kick ${c}">${kick}</div><div class="big"><small>${small}</small>${big}${em ? `<em>${em}</em>` : ''}</div><div><h1>${h1}</h1><p>${p}</p></div>`;
+  };
+  if (n >= STAND) return show('w', 'Панель стоит', 'Новых данных нет уже', n, `${pl(n, 'торговый день', 'торговых дня', 'торговых дней')}, последние — за ${d(P.asof)}`,
+    `Судить не по чему: данных нет с ${d(P.asof).replace(/ /g, '\u00a0')}`, 'Слова и числа ниже — последние известные. Пропал сигнал или вернулся, сейчас не увидеть.');
+  const alive = B.filter(live), pay = alive.filter(r => pays(r) === 'окупается'), edge = alive.length - pay.length;
+  const bad = B.filter(r => r.state === 'не виден'), wk = B.filter(r => r.state === 'слабеет'), lw = B.filter(r => !live(r) && !bad.includes(r) && !wk.includes(r)), few = lw.length > 1;
+  const h1 = bad.length ? (bad.length === N ? 'Все главные сигналы пропали' : bad.length > 1 ? 'Часть главных сигналов пропала' : 'Один из главных сигналов пропал')
+    : !alive.length ? (wk.length ? 'Уверенно живых сигналов нет' : 'Судить не по чему: данных мало по всем')
+      : wk.length ? (wk.length > 1 ? 'Есть сигналы, которые слабеют' : 'Есть сигнал, который слабеет')
+        : few ? `${alive.length > 1 ? 'Живы' : 'Жив'} ${alive.length} из ${N}, по остальным данных мало`
+          : 'Главные сигналы живы' + (!edge ? ' и уверенно окупаются' : !pay.length ? ', но денег уверенно не даёт ни один' : `, но деньги уверенно ${pay.length === 1 ? 'даёт' : 'дают'} только ${NUM[pay.length] || pay.length}`);
+  const gl = G.filter(live), gd = G.filter(r => r.state === 'не виден'), one = a => a.length === 1;
+  const p = [pay.length && edge ? `У ${GEN[edge] || edge} издержки на грани.` : '',
+    one(lw) ? `По одному — ${nm(lw)} — данных мало.` : few && (bad.length || wk.length) ? `Данных мало: ${nm(lw)}.` : '',
+    gl.length ? `Из провалившихся осенью ${one(gl) ? 'жив' : 'живы'} ${nm(gl)}, но ${one(gl) ? 'остаётся' : 'остаются'} на контроле${gd.length ? `; ${one(gd) ? 'не виден' : 'не видны'} ${nm(gd)}` : ''}.`
+      : gd.length ? `Из провалившихся осенью ${one(gd) ? 'не виден' : 'не видны'} ${nm(gd)}.` : ''];
+  show(bad.length ? 'b' : wk.length || few ? 'w' : '', bad.length ? (one(bad) ? 'Пропал: ' : 'Пропали: ') + nm(bad) : wk.length ? (one(wk) ? 'Слабеет: ' : 'Слабеют: ') + nm(wk) : lw.length === N ? 'Новых выводов нет' : few ? 'Данных мало: ' + nm(lw) : 'Пропажи пока не видно',
+    'Лучшие сигналы, которые живы', `${alive.length} из ${N}`, alive.length ? `издержки уверенно покрыты у ${pay.length} из ${alive.length}` : '', h1, p.filter(Boolean).join(' '));
 }
 
 const AXIS = `<div class="axis" aria-hidden="true"><span></span><i>${[[0, 'нет'], [50, 'половина'], [100, 'как обычно'], [150, '×1,5']].map(([v, t]) => `<span style="left:${(v - LO) / (HI - LO) * 100}%">${t}</span>`).join('')}</i><span style="text-align:right">сила</span><span></span></div>`;
@@ -147,13 +169,13 @@ function jump() {
 
 function render() {
   P = X.panel; D = X.diary || {};
-  const a = $('#asof'), late = X.stale || (Date.now() - Date.parse(X.at)) / 36e5 > 30 + 24 * ([0, 1].includes(new Date().getDay()) ? 2 : 0);
+  const a = $('#asof'), late = gap() > 0;
   a.textContent = (late ? 'обновление задержалось, ' : '') + 'данные за ' + d(P.asof, 0); a.className = late ? 'late' : '';
   hero(); facts(); diary();
   $('#best').innerHTML = AXIS + by('best').map(row).join('') + '<div class="key"><span><em class="k3"></em>сила сейчас</span><span><em class="k1"></em>где она с вероятностью 80 %</span><span><em class="k2"></em>левее — издержки съедают доход</span>' + calc() + '</div>';
   $('#w').innerHTML = AXIS + by('wait').map(row).join(''); $('#gn').innerHTML = AXIS + by('gone').map(row).join('');
   $('#lg').innerHTML = P.changes.map(q => `<li><time datetime="${q[0]}">${d(q[0])}</time><span><b>${esc(q[2])}</b>: ${stn(q[3])} → ${stn(q[4])}${since(q[5])}</span></li>`).join('') || '<li>Перемен не было</li>';
-  $('#ft').innerHTML = `100 % — средняя сила правила с 2015 года до 14 августа 2026-го. Состояние пересматривается по пятницам. Из двух десятков правил одно ложное сообщение в год — норма. Версия правил ${esc(P.version)}, отпечаток ${esc(P.code)}. Подробности — в <a href="guide.html">руководстве</a>.`;
+  $('#ft').innerHTML = `100 % — средняя сила правила с 2015 года до 14 августа 2026-го. Состояние пересматривается по пятницам. Из двух десятков правил одно ложное сообщение в год — норма. Семёрку лучших собрали уже после осенней проверки: честный счёт для неё — только дневник. Версия правил ${esc(P.version)}, отпечаток ${esc(P.code)}. Подробности — в <a href="guide.html">руководстве</a>.`;
   $('#body').hidden = false;
   document.querySelectorAll('.row>button').forEach(b => b.onclick = () => toggle(b));
   jump();
@@ -161,11 +183,11 @@ function render() {
 
 async function load(n = 0) {
   try {
-    const r = await fetch('/api/data', { cache: 'no-cache' });
+    const r = await fetch('/api/data', { cache: 'no-cache', signal: AbortSignal.timeout(12000) });
     if (!r.ok) throw new Error(r.status);
     X = await r.json(); render();
   } catch (e) {
-    if (n < 2) { setTimeout(() => load(n + 1), 2000 * (n + 1)); return; }
+    if (n < 2) { $('#hero').innerHTML = '<p class="wait">Данные идут дольше обычного, пробую ещё раз…</p>'; setTimeout(() => load(n + 1), 2000 * (n + 1)); return; }
     $('#hero').innerHTML = '<p class="wait">Данные сейчас не загрузились. Обновите страницу через минуту.</p>';
   }
 }
