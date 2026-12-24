@@ -97,11 +97,11 @@ sudo bash /usr/local/lib/strategy853/ops/uninstall.sh       снять юнит�
 3. Новый `out/`, `store/late`, поправленные файлы `store/live` и `opens.json` — на место прежних, владелец `strategy853`.
 4. Страница — `wrangler pages deploy`, сразу за ней `sudo systemctl start strategy853@finish`: публикует посчитанное, к котировкам не ходит. Пока край отдаёт прежний файл (до пяти минут), страница просит обновить её через минуту.
 
-Откат к 1.0.0 — четырьмя командами: лишний будильник, код, расчёт с прежними файлами дней, страница. Дни, прошедшие после выпуска, прежний расчёт допишет сам ближайшим прогоном.
+Откат к 1.0.0 — четырьмя командами: лишний будильник, код, расчёт с прежними файлами дней, страница. Прошёл хоть один торговый день — в третьей команде `strategy853@check` вместо `strategy853@night`: он сразу допишет прошедшие дни, а ночной опубликовал бы расчёт за день выпуска.
 
 ```
 sudo systemctl disable --now strategy853-opens.timer && sudo rm /etc/systemd/system/strategy853-opens.timer
 sudo bash /usr/local/lib/strategy853/ops/install.sh 59cbe9b275229d987f196a3e6c46007da5360bea
-sudo bash -c 'cd /var/lib/strategy853 && mv out out-1.1.0 && tar -xzf /root/strategy853-install/state-1.0.0.tgz out store/live && systemctl start strategy853@night'
+sudo bash -c 'cd /var/lib/strategy853 && { [ ! -d out ] || mv out out-1.1.0; } && tar -xzf /root/strategy853-install/state-1.0.0.tgz out store/live && systemctl start strategy853@night'
 git worktree add ../tzi-853-1.0.0 59cbe9b && cd ../tzi-853-1.0.0 && npx wrangler@4.135.0 pages deploy web --project-name tzi-853 --branch main
 ```
