@@ -276,7 +276,7 @@ def mend(minutes=25):
 def redo():
     """после тревоги «файл дня разошёлся с рядами»: снимок открытий оказался не окончательным, а наблюдения по нему уже записаны. Открытия таких дней снова не подтверждены и берутся из рядов, наблюдения с первого из них пишутся заново; прежние — в redo/.
     Итоги сделок в дневнике остаются как были: он не правится"""
-    bad = [d for d, z in load(STATE / 'etalon.json', {}).items() if z['open20'] < ingest.NEAR and not sure().get(d, 'ряды').startswith('ряды')]
+    bad = [d for d, z in load(STATE / 'etalon.json', {}).items() if z.get('open20', 1) < ingest.NEAR and not sure().get(d, 'ряды').startswith('ряды')]
     if not bad:
         return idle('дней, чьи открытия разошлись с рядами, нет')
     to = STATE / f'redo/{now():%Y%m%d-%H%M%S}'; shutil.copytree(OUT / 'obs', to / 'obs'); shutil.copy(STATE / 'opens.json', to)

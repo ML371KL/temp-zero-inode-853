@@ -260,9 +260,9 @@ def verify(R, day):
 NEAR = .93                                       # у такой доли бумаг открытие файла дня обязано быть ближе 0,2 % к ряду: у верного снимка таких 97 %, у подменённого — 89 %
 
 
-def etalon(y, day, k=150):
+def etalon(y, day, k=250):
     """сверка файла дня с рядами Yahoo по одной бумаге. Делается через утро: вечером ряд и котировка — один и тот же ответ, а назавтра до полудня места этого дня в рядах ещё пусты.
-    Тревога — закрытие совпало меньше чем у 95 % бумаг или открытие ушло дальше 0,2 % больше чем у 1 − NEAR. Что делать — run.redo и ops/README.md"""
+    Тревога — закрытие ближе 0,2 % меньше чем у 95 % бумаг или открытие — меньше чем у NEAR. Точнее 0,2 % закрытия не мерить: у мелких бумаг котировка и ряд Yahoo дают чуть разные закрытия, до 0,01 % сходятся лишь 94 % (22 и 23.12.2026, 419 бумаг), ближе 0,2 % — 99 %. Что делать — run.redo и ops/README.md"""
     S = Store(STORE, str(day), str(day), fields={g: ('O', 'C') for g in GR}, trim=False); G = S.g['stk']; u = np.flatnonzero(np.isfinite(G.C[-1])); rg = np.random.default_rng(int(str(day).replace('-', ''))); o = []
     for i in rg.choice(u, min(k, len(u)), replace=False):
         try:
@@ -277,6 +277,6 @@ def etalon(y, day, k=150):
     if len(o) < 40:
         raise Alarm(f'сверка файла дня с рядами не состоялась: ответили {len(o)} бумаг из {k}')
     ok = lambda j, d=1: round(float(np.mean([abs(x[j]) <= d for x in o if x[j] is not None])), 4); p = STATE / 'etalon.json'; z = load(p, {}); w = dt.datetime.fromtimestamp((STORE / f'live/{day}.npz').stat().st_mtime, NY)
-    z[str(day)] = dict(written=f'{w:%Y-%m-%d %H:%M}', n=len(o), close1=ok(1), open1=ok(2), open20=ok(2, 20), opens=sure().get(str(day)), worst=sorted(o, key=lambda x: -max(abs(x[1]), abs(x[2] or 0)))[:5]); dump(p, dict(sorted(z.items())[-250:])); log('сверка с рядами по одной бумаге:', z[str(day)])
-    if ok(1) < .95 or ok(2, 20) < NEAR:
-        raise Alarm(f'файл дня {day} разошёлся с рядами: закрытий совпало {ok(1):.0%}, открытий ближе 0,2 % — {ok(2, 20):.0%}')
+    z[str(day)] = dict(written=f'{w:%Y-%m-%d %H:%M}', n=len(o), close1=ok(1), close20=ok(1, 20), open1=ok(2), open20=ok(2, 20), opens=sure().get(str(day)), worst=sorted(o, key=lambda x: -max(abs(x[1]), abs(x[2] or 0)))[:5]); dump(p, dict(sorted(z.items())[-250:])); log('сверка с рядами по одной бумаге:', z[str(day)])
+    if ok(1, 20) < .95 or ok(2, 20) < NEAR:
+        raise Alarm(f'файл дня {day} разошёлся с рядами: ближе 0,2 % закрытий {ok(1, 20):.0%}, открытий {ok(2, 20):.0%}')
