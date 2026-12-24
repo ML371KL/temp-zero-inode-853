@@ -174,7 +174,7 @@ class Opens(to.Case):
         self.assertEqual(ingest.doubt(self.part(1), LAST), '')
 
     def test_the_fuller_snapshot_wins(self):
-        """оба снимка годятся, но в одном сменилось больше: берётся он, каким бы по счёту ни был; одного хватает, если другой не вышел"""
+        """годятся несколько снимков, но в одном сменилось больше: берётся он, каким бы по счёту ни был; хватает и одного, если остальные не вышли"""
         self.drop(LAST); at(LAST, '18:40'); D, P, T = self.day[LAST], self.part(.8), self.true[LAST]; tf.snap(D, LAST, '1540-last'); f = STORE / f'live/{LAST}.npz'
         for a, b, how in ((P, T, '16:30'), (T, P, '16:20'), (T, T, '16:20'), (D, T, '16:30'), (None, T, '16:30'), (T, None, '16:20')):
             f.unlink(missing_ok=True); (STATE / 'opens.json').unlink(missing_ok=True); [p.unlink() for p in SNAP.glob('*-open.*')]; [tf.snap(q, LAST, f'{t}-open') for q, t in ((a, '1620'), (b, '1630')) if q]; ingest.day_file(D, LAST); ingest.opens(LAST, D); self.assertEqual((sure().get(str(LAST)), self.got(LAST)), (f'снимок {how}', 0))
@@ -188,16 +188,19 @@ class Opens(to.Case):
             a, b = [{q.split(',')[0]: float(q.split(',')[1]) for q in t.split('\n')[1:] if q} for t in ((OUT / f'obs/{k}.csv').read_text(), full[f'{k}.csv'])]; self.assertEqual(set(a), set(b), k); self.assertLess(max(abs(a[d] - b[d]) for d in a), 3e-8, k)
         self.assertEqual(next((STATE / 'redo').glob('*/obs/peers.csv')).read_text(), wrong); self.assertEqual(run.main('redo'), 0); self.assertEqual(len(list((STATE / 'redo').glob('*'))), 1)
 
-    def test_run_takes_two(self):
-        """второй снимок берётся и после верного первого; тревога — только если не годится ни один; ранний звонок ждёт своего часа"""
-        tf.snap(self.day[LAST], LAST, '1540-last'); at(LAST, '16:20')
-        for shots, code in (((self.true[LAST], self.true[LAST]), 0), ((self.true[LAST], None), 0), ((self.part(.4), self.true[LAST]), 0), ((self.part(.4), self.part(.5)), 8)):
-            WARN.clear(); self.slept.clear(); (STATE / 'steps.json').unlink(missing_ok=True); self.shots(*shots); self.assertEqual(run.main('opens'), code); self.assertEqual((self.taken, self.slept), (['open'] * 2, [600]))
-        self.assertIn('сменились только у', WARN[-1]); at(LAST, '16:05'); self.slept.clear(); self.shots(self.true[LAST], self.true[LAST]); run.main('opens'); self.assertEqual(self.slept, [900, 600]); at(LAST, '16:45'); self.slept.clear(); self.shots(self.true[LAST], self.true[LAST]); run.main('opens'); self.assertEqual(self.slept, [600])
+    def test_run_takes_all_shots(self):
+        """снимки берутся все, и после верного тоже; тревога — только если не годится ни один, и причина в ней — от лучшего из них; поздний звонок держит тот же шаг, прошлые отказы его не сбивают"""
+        tf.snap(self.day[LAST], LAST, '1540-last'); T, D, N = self.true[LAST], self.day[LAST], ingest.SHOTS; self.assertGreater(N, 1)
+        for shots, code in (([T], 0), ([T, None], 0), ([T, D], 0), ([D] * (N - 1) + [T], 0), ([D] * (N - 1) + [self.part(.4)], 8), ([self.part(.4)] + [D], 8)):
+            WARN.clear(); (STATE / 'steps.json').unlink(missing_ok=True); [p.unlink() for p in SNAP.glob('*-open.*')]; at(LAST, '16:01'); self.shots(*shots); self.assertEqual(run.main('opens'), code); self.assertEqual((self.taken, self.when), (['open'] * N, to.plan()))
+            if code:
+                self.assertIn('сменились только у', WARN[-1])
+        WARN.clear(); self.shots(T); at(LAST, '16:55'); self.assertEqual(run.main('opens'), 0); self.assertEqual(self.when, [55 + n * ingest.EVERY for n in range(N)])
 
-    def test_one_place_for_hour_and_threshold(self):
-        """час снимка — в ops/ingest.py; будильник и руководство обязаны его повторять"""
-        t = re.search(r'13,16:(\d\d):00', (H / 'ops/systemd/strategy853-opens.timer').read_text())[1]; r = (H / 'ops/README.md').read_text(); self.assertEqual(int(t), ingest.AFTER); self.assertEqual(ingest.MOVED[0], .10); self.assertIn(f'порог {ingest.MOVED[0]:.0%}'.replace('%', ' %'), r); self.assertIn(f'второй через {ingest.AGAIN} минут', r); self.assertIn('разошёлся с рядами', r)
+    def test_one_place_for_minutes_and_threshold(self):
+        """минуты, число снимков и порог меняют только в ops/ingest.py: будильник звонит не позже первого снимка, весь прогон с запасом на отказы укладывается в срок юнита, а руководство отсылает к числам, но не повторяет их"""
+        ring = int(re.search(r'13,16:(\d\d):00', (H / 'ops/systemd/strategy853-opens.timer').read_text())[1]); stop = int(re.search(r'^TimeoutStartSec=(\d+)', (H / 'ops/systemd/strategy853@.service').read_text(), re.M)[1]) / 60; r = (H / 'ops/README.md').read_text(); self.assertTrue(0 < ring <= ingest.AFTER < 60); self.assertLess(to.plan()[-1] - ring + 5, stop); self.assertTrue(.01 < ingest.MOVED[0] < ingest.MOVED[1] <= 1)
+        [self.assertIn(f'`{n}`', r) for n in ('AFTER', 'EVERY', 'SHOTS', 'MOVED')]; self.assertIn('разошёлся с рядами', r)
 
 
 class Closing(tl.Case):

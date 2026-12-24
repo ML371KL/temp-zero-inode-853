@@ -14,6 +14,11 @@ warnings.simplefilter('ignore'); np.seterr(all='ignore')
 DAY, LAST = tf.DAY, tf.LAST; setUpModule, tearDownModule = tf.setUpModule, tf.tearDownModule; O = 'regularMarketOpen'
 
 
+def plan():
+    """минуты от закрытия, в которые обязаны быть снимки: числа — только из ops/ingest.py"""
+    return [ingest.AFTER + n * ingest.EVERY for n in range(ingest.SHOTS)]
+
+
 def at(day, t):
     os.environ['S853_NOW'] = f'{day}T{t}'
 
@@ -63,11 +68,11 @@ class Doubt(Case):
 
 class Snapshot(Case):
     def shots(self, *R):
-        """снимки, которые Yahoo отдаст по очереди; None — отказ"""
-        R = list(R); old = feed.snapshot; self.addCleanup(setattr, feed, 'snapshot', old); self.taken = []
+        """снимки, которые Yahoo отдаст по очереди; None — отказ; кончились — повторяется последний. Часы идут вместе с ожиданием; self.when — минуты от закрытия до каждого снимка"""
+        R = list(R); old = feed.snapshot; self.addCleanup(setattr, feed, 'snapshot', old); self.taken, self.when = [], []; time.sleep = lambda s: os.environ.__setitem__('S853_NOW', (now().replace(tzinfo=None) + dt.timedelta(seconds=float(s))).isoformat())
 
         def one(label, syms=None):
-            q = R.pop(0); self.taken.append(label)
+            q = R.pop(0) if len(R) > 1 else R[0]; self.taken.append(label); self.when.append(round((now() - close_time(now().date())).total_seconds() / 60, 6))
             if q is None:
                 raise YahooError('посредник 502')
             return q, tf.snap(q, now().date(), f'{now():%H%M}-{label}')
@@ -75,15 +80,17 @@ class Snapshot(Case):
 
     def test_hour(self):
         """один будильник на обычный и короткий день: работает звонок, который вскоре после закрытия; лишний ничего не доказывает"""
-        self.shots(self.true[LAST], self.true[LAST])
-        for d, t, n in ((LAST, '13:20', 0), (LAST, '16:20', 2), ('2026-12-24', '16:20', 2), ('2026-12-25', '16:20', 2)):
-            at(d, t); (STATE / 'idle').unlink(missing_ok=True); os.environ['INVOCATION_ID'] = 'x'; self.assertEqual(run.main('opens'), 0); self.assertEqual((len(self.taken), (STATE / 'idle').exists()), (n, d != LAST or t != '16:20'), (d, t))
-        del os.environ['INVOCATION_ID']; at('2026-12-24', '13:20'); short = lambda R: [{**q, 'regularMarketTime': int(dt.datetime(2026, 12, 24, 13, tzinfo=NY).timestamp())} for q in R]; tf.snap(short(self.day[LAST]), '2026-12-24', '1240-last'); self.slept.clear(); self.shots(short(self.true[LAST]), short(self.true[LAST])); self.assertEqual(run.main('opens'), 0); self.assertEqual((self.taken, self.slept), (['open'] * 2, [600]))
+        ring = re.search(r'13,16:(\d\d):00', (H / 'ops/systemd/strategy853-opens.timer').read_text())[1]; tf.snap(self.day[LAST], LAST, '1540-last')
+        for d, h, n in ((LAST, 13, 0), (LAST, 16, ingest.SHOTS), ('2026-12-24', 16, 0), ('2026-12-25', 16, 0)):
+            self.shots(self.true[LAST]); at(d, f'{h}:{ring}'); (STATE / 'idle').unlink(missing_ok=True); os.environ['INVOCATION_ID'] = 'x'; self.assertEqual(run.main('opens'), 0); self.assertEqual((len(self.taken), (STATE / 'idle').exists()), (n, not n), (d, h))
+        del os.environ['INVOCATION_ID']; at('2026-12-24', f'13:{ring}'); short = lambda R: [{**q, 'regularMarketTime': int(dt.datetime(2026, 12, 24, 13, tzinfo=NY).timestamp())} for q in R]; tf.snap(short(self.day[LAST]), '2026-12-24', '1240-last'); self.shots(short(self.true[LAST])); self.assertEqual(run.main('opens'), 0); self.assertEqual(self.when, plan())
 
     def test_second_try(self):
-        """Yahoo ещё не показал верные — через десять минут второй снимок, больше двух не бывает"""
-        at(LAST, '16:20'); tf.snap(self.day[LAST], LAST, '1540-last'); self.shots(self.day[LAST], self.true[LAST]); self.assertEqual(run.main('opens'), 0); self.assertEqual((self.taken, self.slept), (['open'] * 2, [600]))
-        self.shots(None, None); self.assertEqual(run.main('opens'), 8); self.assertIn('снимок не вышел', WARN[-1]); self.assertEqual(len(self.taken), 2)
+        """окно верных открытий застал лишь один из снимков, любой по счёту, — этого хватает; не вышел ни один — тревога, больше SHOTS снимков не бывает"""
+        tf.snap(self.day[LAST], LAST, '1540-last')
+        for i in range(ingest.SHOTS):
+            at(LAST, '16:01'); self.shots(*[self.true[LAST] if n == i else None if n % 2 else self.day[LAST] for n in range(ingest.SHOTS)]); self.assertEqual(run.main('opens'), 0, i); self.assertEqual((self.taken, self.when), (['open'] * ingest.SHOTS, plan()))
+        at(LAST, '16:01'); self.shots(None); self.assertEqual(run.main('opens'), 8); self.assertIn('снимок не вышел', WARN[-1]); self.assertEqual(self.when, plan())
 
     def test_timer(self):
         """каждый будильник включают и установка, и восстановление; час снимка в нём один на обычный и короткий день и попадает в час после закрытия"""
