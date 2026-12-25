@@ -258,7 +258,7 @@ def close():
 def night():
     d = last_open(); soft('пропуски', journal.missed, d)
     if d == now().date():
-        y, _ = feed.client(); soft('день', gather, d, y); soft('стоимость активов', ingest.nav_charts, y); think(d); soft('ставки займа', inputs.borrow, d); soft('отметки времени', journal.restamp)
+        y, _ = feed.client(); soft('день', gather, d, y); soft('стоимость активов', ingest.nav_charts, y); soft('формы SEC', inputs.forms, d); think(d); soft('ставки займа', inputs.borrow, d); soft('отметки времени', journal.restamp)
     finish(); mend()
 
 
@@ -305,7 +305,7 @@ def check():
         soft('день', gather, d, y, R)
     if R and filed(d):
         soft('стоимость активов', ingest.fill_nav, R); soft('сверка закрытий', ingest.verify, R, d)
-    ok = soft('покупки инсайдеров', inputs.insiders, d); think(d)
+    ok = soft('покупки инсайдеров', inputs.insiders, d); soft('формы SEC', inputs.forms, d); think(d)
     if R and ok and cal.is_open(t) and now() < dt.datetime.combine(t, dt.time(9, 10), NY):
         journal.record('morning', t, {k: v for k, v in lists.morning(t, R, ('ins',)).items() if v}, {'ins': t}, None, 'покупки прошлого дня из ленты панели 840')
     finish(); p = cal.shift(d, -1)               # места вчерашнего дня в рядах утром ещё пусты: сверяем позавчерашний
@@ -316,7 +316,7 @@ def check():
 
 def weekly():
     import assets
-    y, _ = feed.client(); soft('новые бумаги', assets.new, y); soft('даты новостей', inputs.news); soft('дневник целиком', journal.check, True); soft('отметки времени', journal.restamp); finish(); mend(); lost()
+    y, _ = feed.client(); soft('новые бумаги', assets.new, y); soft('номера компаний', assets.ciks); soft('даты новостей', inputs.news); soft('дневник целиком', journal.check, True); soft('отметки времени', journal.restamp); finish(); mend(); lost()
 
 
 def monthly():
