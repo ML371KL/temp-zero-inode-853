@@ -7,7 +7,8 @@ REMOTE = os.environ.get('S853_REMOTE', '')
 RULE_INPUT = {'ibit': 'eve', 'news': 'cboe', 'ins': 'ins', 'weekend': 'cboe', 'gaps': 'cboe', 'vix': 'vx', 'cef': 'nav', 'traps': 'hour', 's1a': 'forms', 'report': 'earn', 'exdiv': 'divs'}   # правило → вход, без которого оно стоит; всем остальным хватает цен дня
 LATE_DAYS = 5                                    # столько торговых дней без входа — пометка в строке
 DEAD_DAYS = 20                                   # столько — «мало данных», каким бы ни было слово расчёта
-WHY = {'forms': 'Новые заявки SEC пока не поступают: последние — за 3 ноября 2026 года.'}
+WHY = {'forms': 'Новые заявки SEC не поступают: последние — за {}.'}
+MONTH = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split()
 
 
 def git(*a, cwd=None, check=True):
@@ -99,7 +100,7 @@ def build(out=None, diary=None, with_ref=True):
     for r in P['rules']:
         if r['dash']:                             # силы нет — вместо её графика есть сами наблюдения по кварталам
             S[r['id']]['quarters'] = load(out / f"sig/{r['id']}.json")['quarters']
-    notes = {r: WHY[i] for r, i in RULE_INPUT.items() if i in WHY and r in late}
+    said = lambda d: f'{int(d[8:])} {MONTH[int(d[5:7]) - 1]} {d[:4]} года'; notes = {r: WHY[i].format(said(late[r])) for r, i in RULE_INPUT.items() if i in WHY and r in late}
     due = close_time(last_open()) + dt.timedelta(hours=5); fresh = P['asof'] >= str(last_open() if now() > due else cal.shift(last_open(), -1)); at = utc() if fresh else (close_time(dt.date.fromisoformat(P['asof'])) + dt.timedelta(hours=2.5)).astimezone(dt.timezone.utc)      # по этому времени сторож судит, жива ли панель: публикация старых данных её не оживляет
     o = dict(v=1, at=at.isoformat(timespec='seconds').replace('+00:00', 'Z'), panel=P, sig=S, ref=ref840() if with_ref else None, diary=diary or dict(rows=[], count={}), late=late, nodata=dead, notes=notes, stale=P['asof'] < str(cal.shift(last_open(), -1)), closed=closed(P['asof']))
     json.dumps(o, allow_nan=False)                # NaN страница не прочтёт

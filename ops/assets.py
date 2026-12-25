@@ -56,3 +56,19 @@ def new(y, limit=500):
     if own:                                       # прежняя запись больше не спрашивается, котировка тикера идёт новой
         dump(STATE / 'alias.json', {**load(STATE / 'alias.json', {}), **{v: k for k, v in own.items()}}); dump(STATE / 'retired.json', sorted({*load(STATE / 'retired.json', []), *own}))
     log(f'дописано бумаг: {n}, фондов пропущено: {f}')
+
+
+def ciks():
+    """номер компании в SEC (CIK) бумагам, у которых его нет: новых справочник заводит без него, а по нему ищутся поправки к размещениям (inputs.forms). Один запрос, и только если такие бумаги есть"""
+    import feed, inputs
+    A = load(STORE / 'assets.json'); K = A['stk']; u = [i for i, c in enumerate(K['cik']) if not c]
+    if not u or not os.environ.get('SEC_UA'):
+        return
+    M = {x['ticker'].upper(): int(x['cik_str']) for x in json.loads(inputs.sec('files/company_tickers.json') or b'{}').values()}; al = load(STATE / 'alias.json', {}); n = 0
+    if len(M) < 5000:
+        raise ValueError(f'куцый список компаний SEC: {len(M)}')
+    for i in u:
+        K['cik'][i] = M.get(feed.ask(K['t'][i], al).upper(), 0); n += bool(K['cik'][i])
+    if n:
+        dump(STORE / 'assets.json', A)
+    log(f'номера компаний: не было у {len(u)}, найдено {n}')
