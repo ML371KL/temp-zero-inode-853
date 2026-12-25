@@ -302,8 +302,12 @@ SEC_DAYS = 5                                     # пропущено больш
 
 def sec(path):
     """файл SEC или None, если его нет: праздник или ещё не вышел (хранилище SEC отвечает на это 403 AccessDenied). Правила SEC: в заголовке имя и почта (SEC_UA в env, её вписывает владелец), не больше 10 запросов в секунду; у нас один-два в сутки"""
+    ua = os.environ['SEC_UA'].strip()
+    if not (ua.isascii() and ua.isprintable() and '@' in ua):      # иначе urllib приводит заголовок целиком в тексте своей ошибки, и почта уходит в журнал и в тревогу
+        raise Alarm('SEC_UA в env: нужны имя латиницей и почта, одной строкой')
     try:
-        return urllib.request.urlopen(urllib.request.Request(SEC + path, headers={'User-Agent': os.environ['SEC_UA']}), timeout=60).read()
+        with urllib.request.urlopen(urllib.request.Request(SEC + path, headers={'User-Agent': ua, 'Accept-Encoding': 'gzip'}), timeout=60) as r:
+            b = r.read(); return gzip.decompress(b) if r.headers.get('Content-Encoding') == 'gzip' else b
     except urllib.error.HTTPError as e:
         if e.code == 404 or e.code == 403 and b'AccessDenied' in e.read(4000):
             return None
@@ -311,53 +315,61 @@ def sec(path):
 
 
 def sec_day(b):
-    """дневной список (index.ГГГГММДД.json) → [(форма, CIK, день)]. Строк мало или половина не того вида — SEC сменила файл: лучше ошибка, чем тихий пустой день"""
+    """дневной список (index.ГГГГММДД.json) → [(форма, CIK, день)]. Строк мало (в рабочий день их от 2,7 тыс.) или половина не того вида — SEC сменила файл или не довыложила: лучше ошибка, чем тихий пустой день"""
     R = json.loads(b); g = [r for r in R if isinstance(r, dict) and isinstance(r.get('formType'), str) and str(r.get('cik', '')).strip().isdigit() and re.fullmatch(r'\d{8}|\d{4}-\d\d-\d\d', str(r.get('dateFiled', '')).strip())] if isinstance(R, list) else []
-    if len(g) < max(50, .5 * len(R)):
+    if len(g) < max(1000, .5 * len(R)):
         raise ValueError(f'дневной список SEC не того вида: годных строк {len(g)} из {len(R)}')
     return [(r['formType'].strip(), int(r['cik']), str(dt.date.fromisoformat(str(r['dateFiled']).strip()))) for r in g if r['formType'].strip() in FORMS]
 
 
 def sec_quarter(b):
     """квартальный список (form.gz) → ([(форма, CIK, день)], последний день, за который он полон — «Last Data Received» из шапки)"""
-    o, end = [], None
-    with gzip.open(io.BytesIO(b), 'rt', encoding='latin-1') as f:
+    o, end, n, k = [], None, 0, 0
+    with gzip.open(io.BytesIO(b), 'rt', encoding='latin-1') if b[:2] == b'\x1f\x8b' else io.TextIOWrapper(io.BytesIO(b), 'latin-1') as f:
         for i, l in enumerate(f):
             if i < 20 and l.startswith('Last Data Received:'):
-                end = str(dt.datetime.strptime(l.split(':', 1)[1].strip(), '%B %d, %Y').date())
-            m = SEC_LINE.match(l)
+                m, *x = l.split(':', 1)[1].split(); end = str(dt.datetime.strptime(' '.join([m[:3], *x]), '%b %d, %Y').date())      # в дневных списках месяц сокращён
+            n += ' edgar/data/' in l; k += l.startswith(FORMS); m = SEC_LINE.match(l)
             if m:
                 o.append((m[1], int(m[2]), m[3]))
-    if not end or not o:
-        raise ValueError(f'квартальный список SEC не того вида: шапка {end}, строк {len(o)}')
+    if not end or not n or k != len(o):           # поправок в первые дни квартала может ещё не быть, а неразобранной строки нашей формы быть не может
+        raise ValueError(f'квартальный список SEC не того вида: шапка {end}, строк {n}, наших {k}, разобрано {len(o)}')
     return o, end
 
 
 def forms(day):
-    """поправки к размещениям по торговый день day — в forms.csv, по всем тикерам компании, как в истории. Будний день без списка закрывается, когда вышел следующий: это был праздник SEC"""
+    """поправки к размещениям по торговый день day — в forms.csv, по всем тикерам компании, как в истории. Будний день без списка, за которым вышел следующий, — праздник SEC или закрытый файл: решает квартальный список"""
     last, day = seen('forms') or rows('forms.csv')[-1]['date'], str(day)
     if last >= day:
         return
     if not os.environ.get('SEC_UA'):
         log('формы SEC: в env нет SEC_UA'); return
-    a = dt.date.fromisoformat(last); W = [d for d in (a + dt.timedelta(i) for i in range(1, (dt.date.fromisoformat(day) - a).days + 1)) if d.weekday() < 5]; Q = lambda d: f'{d.year}/QTR{(d.month + 2) // 3}'; K = load(STORE / 'assets.json')['stk']; C, F, end = {}, [], None
+    a = dt.date.fromisoformat(last); W = [d for d in (a + dt.timedelta(i) for i in range(1, (dt.date.fromisoformat(day) - a).days + 1)) if d.weekday() < 5]; Q = lambda d: f'{d.year}/QTR{(d.month + 2) // 3}'; K = load(STORE / 'assets.json')['stk']; C, F, end, hole = {}, [], None, []
     for t, c in zip(K['t'], K['cik']):
         if c:
             C.setdefault(int(c), []).append(t)
-    if len(W) > SEC_DAYS:
-        for q in sorted({Q(d) for d in W}):
-            b = sec(f'Archives/edgar/full-index/{q}/form.gz')
-            if b:
-                f, e = sec_quarter(b); F += f; end = min(e, day); lo = f'{q[:4]}-{3 * int(q[-1]) - 2:02d}-01'; old = {(r['ticker'], r['date']) for r in rows('forms.csv', lo) if r['date'] <= last}; got = {(t, d) for _, c, d in f for t in C.get(c, ())}
-                log(f'квартальный список SEC {q}: поправок {len(f)}, полон по {e}; из {len(old)} прежних строк нашлось {len(old & got)}')
-                if len(old & got) < .9 * len(old):
-                    raise ValueError(f'квартальный список SEC {q} не сходится с историей: из {len(old)} строк нашлось {len(old & got)}')
-    else:
+    big = len(W) > SEC_DAYS
+    if not big:
         for d in W:
             b = sec(f'Archives/edgar/daily-index/{Q(d)}/index.{d:%Y%m%d}.json')
             if b:
                 F += sec_day(b); end = str(d)
+            else:
+                hole.append(str(d))
             time.sleep(.5)
+        big = bool(end) and any(d < end for d in hole)      # файла нет, а следующий вышел: праздник или SEC закрыла файл рабочего дня (так было 08–09.12.2026). Решает квартальный список
+    if big:
+        F, end = [], None
+        for q, z in sorted({(Q(d), str(dt.date(d.year + (d.month > 9), (d.month + 2) // 3 * 3 % 12 + 1, 1) - dt.timedelta(1))) for d in W}):
+            b = sec(f'Archives/edgar/full-index/{q}/form.gz')
+            if not b:
+                break                             # без старого квартала новый не берём: дни старого пропали бы навсегда
+            f, e = sec_quarter(b); F += f; end = min(e, day); lo = f'{q[:4]}-{3 * int(q[-1]) - 2:02d}-01'; old = {(r['ticker'], r['date']) for r in rows('forms.csv', lo) if r['date'] <= last}; got = {(t, d) for _, c, d in f for t in C.get(c, ())}
+            log(f'квартальный список SEC {q}: поправок {len(f)}, полон по {e}; из {len(old)} прежних строк нашлось {len(old & got)}')
+            if len(old - got) > max(2, .1 * len(old)) or old and not old & got:
+                raise ValueError(f'квартальный список SEC {q} не сходится с историей: из {len(old)} строк нашлось {len(old & got)}')
+            if e < z:
+                break                         # квартал ещё не доведён до конца
     if not end or end <= last:
         n = len(cal.days(a, dt.date.fromisoformat(day))) - 1; log(f'формы SEC: списка после {last} ещё нет')
         if n > 3:
