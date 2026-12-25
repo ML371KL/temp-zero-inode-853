@@ -15,14 +15,14 @@ def main(root, full, out, start='2026-11-19'):
         rep = {}; P = build.main(root, out, daily=True, asof=d, report=rep); print(d, {k: v for k, v in rep.items() if v[1]} or 'прежние наблюдения не изменились', flush=True)
     Q = json.load(open(full / 'panel.json')); bad = []
     for a, b in zip(P['rules'], Q['rules']):
-        if abs(a['s'] - b['s']) > 1 or a['state'] != b['state']:
+        if a['state'] != b['state'] or a['own'] != b['own'] or not a['dash'] and abs(a['s'] - b['s']) > 1 or abs((a['m3']['s'] or 0) - (b['m3']['s'] or 0)) > 1:
             bad.append((a['id'], a['s'], b['s'], a['state'], b['state']))
         for n in ('', '.money'):
             x, y = [{r[0]: [float(v) for v in r[1:]] for r in list(csv.reader(open(p / f"obs/{a['id']}{n}.csv")))[1:]} for p in (out, full)]
             miss = [d for d in y if d not in x]; diff = [d for d in y if d in x and max(abs(u - v) for u, v in zip(x[d], y[d]) if u == u and v == v) > 2e-5]
             if miss or diff or set(x) - set(y):
                 bad.append((a['id'] + n, 'нет', miss[:5], 'иначе', diff[:5], 'лишние', sorted(set(x) - set(y))[:5]))
-    print('разница силы, п.п.:', max(abs(a['s'] - b['s']) for a, b in zip(P['rules'], Q['rules'])), '; расхождения:', bad or 'нет'); return bad
+    print('разница силы, п.п.:', max(abs((a['s'] or 0) - (b['s'] or 0)) for a, b in zip(P['rules'], Q['rules'])), '; расхождения:', bad or 'нет'); return bad
 
 
 if __name__ == '__main__':

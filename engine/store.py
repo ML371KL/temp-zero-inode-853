@@ -2,7 +2,8 @@
 В файле для каждой группы бумаг (stk — акции, fnd — фонды, prf — префы и биржевые облигации) шесть строк float32 в настоящих ценах того дня:
 O H L C — аукционные цены дня без поправок, V — объём в штуках, P — вчерашнее закрытие, приведённое к сегодняшней цене (сплит и дивиденд уже учтены).
 Отсюда всё остальное: ночь O/P−1, день C/O−1, сутки C/P−1. Задним числом ничего не пересчитывается, поэтому сплиты прошлое не двигают.
-Номер бумаги в группе постоянный (assets.json только дописывается). nav — стоимость активов закрытых фондов — лежит в той же группе fnd отдельной строкой N."""
+Номер бумаги в группе постоянный (assets.json только дописывается). nav — стоимость активов закрытых фондов — лежит в той же группе fnd отдельной строкой N.
+late/ГГГГ-ММ-ДД.npz — снимок за двадцать минут до закрытия (с 22.12.2026): цена P, максимум H, минимум L и оборот в штуках V к этому часу. По нему отбирают правила, которые входят на закрытии: сама цена закрытия в этот час ещё неизвестна."""
 import json,numpy as np; from pathlib import Path
 F6=('O','H','L','C','V','P'); GR=('stk','fnd','prf')
 class Store:
@@ -20,13 +21,13 @@ class Store:
             if k.any(): P.append((d,k,z))
         self.days=np.concatenate([d[k] for d,k,_ in P]) if P else np.zeros(0,'datetime64[D]')
         if (np.diff(self.days).astype(int)<=0).any(): raise ValueError('дни в хранилище повторяются или идут не по порядку')
-        self.T=len(self.days); self.g={}; y=self.days.astype('datetime64[Y]').astype(int)+1970; self.year=y; self.month=self.days.astype('datetime64[M]').astype(int)
+        self.T=len(self.days); self.g={}; self.w={}; ix={str(d):i for i,d in enumerate(self.days)}; self.snap={ix[q.stem]:q for q in sorted((self.root/'late').glob('????-??-??.npz')) if q.stem in ix}; y=self.days.astype('datetime64[Y]').astype(int)+1970; self.year=y; self.month=self.days.astype('datetime64[M]').astype(int)
         for g in groups:
             A=self.assets[g]; n=len(A['t']); fs=(fields or {}).get(g) or (F6+(('N',) if g=='fnd' else ())); q=np.ones(n,bool)
             if trim:                                   # бумаги без единой цены за срок в память не берём; номера в памяти свои, в файлах — постоянные
                 q[:]=False
                 for d,k,z in P: a=z[f'{g}_C']; a=a[None] if a.ndim==1 else a[k]; q[:a.shape[1]]|=np.isfinite(a).any(0)
-            w=np.flatnonzero(q); X={}
+            w=np.flatnonzero(q); self.w[g]=w; X={}
             for f in fs:
                 x=np.full((self.T,len(w)),np.nan,np.float32); i=0
                 for d,k,z in P:
@@ -35,6 +36,13 @@ class Store:
                     i+=m
                 X[f]=x
             self.g[g]=Group(g,{a:[b[j] for j in w] for a,b in A.items()} if not q.all() else A,X)
+    def late(self,t,g):
+        """снимок до закрытия дня t по бумагам группы g: {P, H, L, V} или None. snap[t] — путь к файлу либо готовый словарь (списки до закрытия кладут туда сегодняшний снимок)"""
+        q=self.snap.get(t)
+        if q is None: return None
+        z=q if isinstance(q,dict) else np.load(q); w=self.w[g]; o={}
+        for f in 'PHLV': a=z[f'{g}_{f}']; o[f]=np.where(w<len(a),a[np.minimum(w,len(a)-1)],np.nan).astype(float)
+        o['H'],o['L']=np.fmax(o['H'],o['P']),np.fmin(o['L'],o['P']); return o
     def idx(self,date):
         """номер первого дня не раньше date"""
         return int(np.searchsorted(self.days,np.datetime64(date)))

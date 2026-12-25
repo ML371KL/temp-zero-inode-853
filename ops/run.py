@@ -1,14 +1,16 @@
-"""Точка входа всех прогонов. run.py morning | closing | close | night | check | weekly | monthly | mend
+"""Точка входа всех прогонов. run.py morning | closing | opens | close | night | check | weekly | monthly | mend | redo
 Коды выхода: 0 — всё сделано; 8 — сделано, но нужен человек (последняя строка «ТРЕВОГА (код 8): …»); прочее — упал.
 
 morning  09:15 и 09:24  снимки до открытия, записи дневника (срок 09:28)
 closing  15:40  снимок и записи на закрытие (в сокращённый день 12:40)
-close    18:30  снимок закрытия → файл дня → входы → расчёт → списки на открытие → страница; в последний день недели — письма
+opens    вскоре после закрытия  несколько снимков окончательных открытий подряд: днём и вечером у NASDAQ Yahoo показывает другие. Минуты, число снимков и порог — в ingest.py
+close    18:30  снимок закрытия → файл дня с открытиями из снимка opens → входы → расчёт → списки на открытие → страница; в последний день недели — письма
 night    22:40  пропуски, всё недоделанное за день, поздние входы (Cboe), ставки займа, дневник, страница, сборка потерянных дней
-check    08:30  то же недоделанное, стоимость активов, окончательные открытия, сверка, итоги сделок, покупки инсайдеров, запись второй книги
+check    08:30  то же недоделанное, стоимость активов, сверка, итоги сделок, покупки инсайдеров, запись второй книги
 weekly   суббота и воскресенье  новые бумаги биржи, дневник целиком, уборка
 monthly  первое воскресенье  последние 250 дней наблюдений заново против дневника
-mend     по команде  собрать потерянные дни из рядов Yahoo; сама зовётся из night и weekly
+mend     по команде  собрать из рядов Yahoo потерянные дни и неподтверждённые открытия; сама зовётся из night и weekly
+redo     по команде  открытия дня разошлись с рядами: взять их заново и переписать наблюдения с этого дня
 
 День делают три прогона — вечерний, ночной и утренний: каждый зовёт gather и think, сделанное не повторяется, несделанное догоняется."""
 import fcntl, shutil, sys, time, traceback
@@ -59,7 +61,10 @@ def morning():
         while now() < w:
             time.sleep(min(10, max(.2, (w - now()).total_seconds())))
         try:
-            R, p = feed.snapshot('pre'); q = lists.share(d, R, lists.pre_row); L = lists.morning(d, R); log(f'списки 09:{m}, котировок {q:.1%}:', {k: len(v) for k, v in L.items()})
+            R, p = feed.snapshot('pre'); old = (now().timestamp() - lists.moment(R, d)) / 60
+            if old > lists.FRESH:
+                raise RuntimeError(f'Yahoo отдаёт застывшие цены: самой свежей сделке до открытия {old:.0f} мин' if old < 1440 else 'в снимке ни одной сделки до открытия')
+            q = lists.share(d, R, lists.pre_row); L = lists.morning(d, R); log(f'списки 09:{m}, котировок {q:.1%}:', {k: len(v) for k, v in L.items()})
             if best and (now() > limit or q < min(best[0], ENOUGH)):
                 log('!! второй снимок хуже или опоздал — беру списки 09:15'); break
             best = q, L, p, m
@@ -84,35 +89,86 @@ def closing():
         return idle(f'до закрытия {left():.0f} мин — это не мой день')
     if left() < 11:
         raise RuntimeError('прогон начался после срока записи')
-    R, p = feed.snapshot('last'); q = lists.share(d, R, lists.close_row)
-    if q < ENOUGH and left() > 15:
-        log(f'!! котировок {q:.0%} — через минуту спрошу ещё раз'); time.sleep(60)
+    best = err = None
+    for n in range(5):                             # отказ или куцый ответ — спрашиваем ещё, раз в минуту, пока хватает времени на запись: срок — за десять минут до закрытия, снимок и запись занимают двадцать секунд
+        if n and left() < 13:
+            break
+        if n:
+            time.sleep(60)
         try:
-            R2, p2 = feed.snapshot('last'); q2 = lists.share(d, R2, lists.close_row); R, p, q = (R2, p2, q2) if q2 > q else (R, p, q)
+            R, p = feed.snapshot('last'); q = lists.share(d, R, lists.close_row); lose = p
+            if not best or q > best[0]:
+                lose, best = best and best[2], (q, R, p)
+            if lose and lose != best[2]:           # вечером расчёт отбирает бумаги по последнему снимку: пусть это будет тот же, по которому сделана запись
+                lose.unlink()
+            if best[0] >= ENOUGH:
+                break
+            log(f'!! снимок {n + 1}: котировок {q:.0%}')
         except Exception as e:
-            log(f'!! второй снимок: {e!r}'[:200])
+            err = e; log(f'!! снимок {n + 1}: {e!r}'[:200])
+    if not best:
+        raise err
+    q, R, p = best
     L, ex = lists.closing(d, R); log(f'списки на закрытие, котировок {q:.1%}'); journal.record('closing', d, L, ex, p, f'цены {now():%H:%M}, за {round(left())} мин до закрытия' + few(q))
+
+
+def unconfirmed(d, why):
+    """сказать о неподтверждённых открытиях один раз за день"""
+    if not done(d, 'об открытиях сказано'):
+        warn(f'открытия {d} не подтверждены: {why}. Наблюдения и итоги дня ждут, открытия NASDAQ возьмёт из рядов следующий ночной прогон'); done(d, 'об открытиях сказано', True)
+
+
+def opens():
+    """SHOTS снимков: первый через AFTER минут после закрытия, следующие каждые EVERY. Верные открытия Yahoo показывает меньше получаса, и когда именно — заранее не известно. Который снимок взять, решает ingest.opens; тревога — только если не годится ни один.
+    Берём все, даже когда первый годен: лишний снимок — 15 запросов, зато в журнале каждый день видно, где было окно"""
+    d = now().date(); past = lambda: (now() - close_time(d)).total_seconds() / 60          # будильник звонит и в 13, и в 16 часов: работает тот, что вскоре после закрытия
+    if not cal.is_open(d) or not 0 < past() < 60:
+        return idle(f'{d}: сейчас не час после закрытия, снимок не нужен')
+    bad = []; t = None
+    for n in range(ingest.SHOTS):
+        wait = n * ingest.EVERY - (now() - t).total_seconds() / 60 if n else ingest.AFTER - past()
+        if wait > 0:
+            time.sleep(wait * 60)
+        t = t or now()
+        try:
+            why, k = ingest.judge(feed.snapshot('open')[0], d)
+        except Exception as e:
+            why, k = f'снимок не вышел, {e!r}'[:120], -1.
+        if why:
+            log(f'!! открытия, снимок {n + 1}: {why}'); bad.append((k, why))
+    if len(bad) == ingest.SHOTS:
+        unconfirmed(d, max(bad)[1])                # причина — у снимка, который был ближе всех к верному
 
 
 # ---------------------------------------------------------------- расчёт
 SPAN = dict(turn=3, bonds=4, rebal=5, flow=5, exdiv=6, prefs=10, s1a=10, vix=10)       # сколько торговых дней длится сделка; у прочих — один
+ENDS = ('bonds', 'rebal', 'exdiv')              # выходят в последний день месяца или накануне экс-даты: потерян этот день — выходом станет день раньше, и такое наблюдение неверно
+PAST = dict(adr=2, hot_n=1, hot_s=1)             # столько следующих дней отбирают и по ходу от прошлых открытий
 
 
-def wait_for(H, V, f):
-    """дыра в ценах портит не только свой день: назавтра правило отбирает бумаги по позавчерашним ценам, а долгая сделка теряет ход потерянного дня.
-    Такие наблюдения не пишем: дневник не правится задним числом. Соберут день — допишутся сами.
-    H — дни без цен, V — дни без стоимости активов: ею «дешёвые фонды» выбирают через день. f — build.add_obs"""
+def wait_for(H, V, f, W=()):
+    """неполный день портит не только себя: правила отбирают бумаги по ценам за 5–250 прошлых дней, и всё, что позже него, вышло бы другим. А дневник не правится задним числом.
+    Поэтому позже такого дня не пишем ничего, пока его не соберут, — тогда всё допишется само. Не собрали за WAIT торговых дней — считаем с пропуском, без наблюдений, которым день нужен прямо: отбор по нему или ход долгой сделки.
+    H — дни без цен; V — без стоимости активов: ею «дешёвые фонды» выбирают через день; W — с неподтверждёнными открытиями: на отбор следующих дней они почти не влияют, ждёт только нужное прямо. f — build.add_obs"""
     def add(out, k, D, z, al):
-        bad = {str(d) for h in H for d in D[D > np.datetime64(h)][:SPAN.get(k, 1)]} | ({str(d) for h in V for d in D[D > np.datetime64(h)][1:2]} if k == 'cef' else set()); m = np.array([str(D[t]) not in bad for t in z['t']], bool); w = {**z, **{q: z[q][m] for q in 'tyn'}}; r = f(out, k, D, w, al); z['open'] = w['open']; return r       # open — предварительные наблюдения последнего дня: их показывает страница
+        ok = np.ones(len(D), bool); n = SPAN.get(k, 1) + PAST.get(k, 0); at = lambda h: int(np.searchsorted(D, np.datetime64(h)))       # номер самого дня, а у дня без цен — следующего за ним
+        for h in H:
+            ok[max(at(h) - (k in ENDS), 0): None if awaited(h) else at(h) + n] = False
+        for h in V if k == 'cef' else ():
+            ok[at(h) + 2: None if awaited(h) else at(h) + 3] = False
+        for h in W if journal.MODE[k] in journal.OPENS else ():
+            ok[at(h): at(h) + n] = False
+        m = ok[np.asarray(z['t'], int)]; w = {**z, **{q: z[q][m] for q in 'tyn'}}; r = f(out, k, D, w, al); z['open'] = w['open']; return r       # open — предварительные наблюдения последнего дня: их показывает страница
     return add
 
 
 def main_with_holes(out, **k):
-    """ежедневный расчёт движка; есть дни без цен — наблюдения, которым они нужны, не пишутся"""
+    """ежедневный расчёт движка; есть дни без цен или с неподтверждёнными открытиями — наблюдения, которым они нужны, не пишутся"""
     import build
-    H, V = holes(build.TAIL), ingest.nav_holes(build.TAIL); old = build.add_obs
-    if H or V:
-        log('дни без цен:', [str(h) for h in H], 'без стоимости активов:', [str(h) for h in V]); build.add_obs = wait_for(H, V, old)
+    from store import Store
+    H, V = holes(build.TAIL), ingest.nav_holes(build.TAIL); a = str(Store(STORE, groups=()).days[-1]); W = [d for d in unsure(build.TAIL) if str(d) != a]; old = build.add_obs       # последний день — забота calc: его показываем
+    if H or V or W:
+        log('дни без цен:', [str(h) for h in H], 'без стоимости активов:', [str(h) for h in V], 'с неподтверждёнными открытиями:', [str(h) for h in W]); build.add_obs = wait_for(H, V, old, W)
     try:
         return build.main(STORE, out, daily=True, **k)
     finally:
@@ -121,7 +177,7 @@ def main_with_holes(out, **k):
 
 def calc():
     """ежедневный расчёт по всему, что есть в хранилище; правила без сегодняшнего входа показывают прежнее и догонят потом.
-    Пока утро не проверило открытия последнего дня, его наблюдения показываем, но в дневник не пишем: Yahoo вечером подменяет часть открытий"""
+    Пока открытия последнего дня не подтверждены, его наблюдения показываем, но в дневник не пишем"""
     import build, rules as ru
     from store import Store
     D = Store(STORE, groups=()).days; a = str(D[-1]); b = str(D[-2]); s = lambda i: seen(i) or ''
@@ -129,13 +185,13 @@ def calc():
     if hold:
         log('ждут своего входа:', hold)
     rep = {}; old = build.OPEN
-    if s('open') < a:
+    if a in map(str, unsure()):
         build.OPEN = tuple(ru.IDS)
     try:
         P = main_with_holes(OUT, hold=hold, report=rep)
     finally:
         build.OPEN = old
-    ch = {k: v[1] for k, v in rep.items() if v[1]}; log('дописано наблюдений:', {k: v[0] for k, v in rep.items() if v[0]})
+    ch = {k: int(v[1]) for k, v in rep.items() if v[1]}; log('дописано наблюдений:', {k: int(v[0]) for k, v in rep.items() if v[0]})
     if ch:
         warn(f'прошлые наблюдения вышли бы другими: {ch}')
     return P
@@ -154,6 +210,12 @@ def gather(d, y, R=None):
     """файл дня d и всё, что приходит вместе с ним и позже него. R — снимок, если он уже есть: до открытия котировки ещё за вчера"""
     if not filed(d):
         R = R or feed.snapshot('close')[0]; ingest.day_file(R, d, y)
+    if str(d) not in sure():
+        why = soft('открытия', ingest.opens, d, R)
+        if why:
+            unconfirmed(d, why)
+    if not done(d, 'снимок 15:40'):               # по нему расчёт отбирает бумаги правил со входом на закрытии
+        p = feed.latest('last', d); soft('снимок до закрытия', ingest.late_file, feed.read(p) if p else None, d); done(d, 'снимок 15:40', True)
     if (seen('divs') or '') < str(d):
         p = feed.latest('close', d); Q = R or (feed.read(p) if p else None)
         if Q:
@@ -169,7 +231,7 @@ def letters(P):
 
 def think(d):
     """расчёт, итоги сделок, письма недели и списки на следующее открытие. Списки — до публикации: молчание GitHub не должно стоить записи"""
-    P = soft('расчёт', calc); soft('итоги', journal.results); n = cal.nxt(d)
+    P = soft('расчёт', calc); soft('итоги', journal.results); soft('утренний список против открытий', journal.match); n = cal.nxt(d)
     if P and P['asof'] == str(d) and n.isocalendar()[:2] != d.isocalendar()[:2] and not done(d, 'письма'):
         if soft('письма', letters, P) is not None:
             done(d, 'письма', True)
@@ -201,20 +263,40 @@ def night():
 
 
 def mend(minutes=25):
-    """есть потерянный день — собрать его из рядов по одной бумаге. Не успели за раз — продолжит следующий ночной прогон или выходной"""
-    if not holes():
+    """есть потерянный день или день с неподтверждёнными открытиями — собрать из рядов по одной бумаге. Не успели за раз — продолжит следующий ночной прогон или выходной"""
+    H = [h for h in holes() if awaited(h)]
+    if not H and not unsure():
         return
     import rebuild
-    y, _ = feed.client()
-    if soft('сборка дня', rebuild.step, y, minutes):
-        soft('расчёт', calc); soft('итоги', journal.results); finish()
+    y, _ = feed.client(); end = time.time() + minutes * 60; a = soft('сборка дня', rebuild.step, y, minutes) if H else None; b = soft('открытия из рядов', rebuild.opens, y, (end - time.time()) / 60)
+    if a or b:
+        soft('расчёт', calc); soft('итоги', journal.results); soft('утренний список против открытий', journal.match); finish()
+
+
+def redo():
+    """после тревоги «файл дня разошёлся с рядами»: снимок открытий оказался не окончательным, а наблюдения по нему уже записаны. Открытия таких дней снова не подтверждены и берутся из рядов, наблюдения с первого из них пишутся заново; прежние — в redo/.
+    Итоги сделок в дневнике остаются как были: он не правится"""
+    bad = [d for d, z in load(STATE / 'etalon.json', {}).items() if z.get('open20', 1) < ingest.NEAR and not sure().get(d, 'ряды').startswith('ряды')]
+    if not bad:
+        return idle('дней, чьи открытия разошлись с рядами, нет')
+    to = STATE / f'redo/{now():%Y%m%d-%H%M%S}'; shutil.copytree(OUT / 'obs', to / 'obs'); shutil.copy(STATE / 'opens.json', to)
+    for f in (OUT / 'obs').glob('*.csv'):
+        if not f.name.endswith('.money.csv'):    # деньги дня уточняются дописыванием, их резать не надо
+            h, *R = f.read_text().splitlines(True); write(f, h + ''.join(x for x in R if x[:10] < min(bad)))
+    dump(STATE / 'opens.json', {d: how for d, how in sure().items() if d not in bad}); log(f'открытия {", ".join(bad)} берутся заново, наблюдения с {min(bad)} пишутся заново; прежние — {to}'); mend(); soft('расчёт', calc); finish()
 
 
 def lost():
-    """каждое утро и в выходные, пока день не собран"""
-    h = holes()
-    if h:
-        warn(daily(f'нет цен за {", ".join(map(str, h[:5]))} — считаю с пропуском'))
+    """каждое утро и в выходные, пока неполный день ещё собирают; перестали — один раз о том, что дальше считаем с пропуском"""
+    name = lambda D: ', '.join(map(str, D[:5]))
+    for what, D, wait, over in (('нет цен', holes(), 'наблюдения после ждут, пока день не соберут', 'дальше считаю с пропуском'),
+                                ('нет стоимости активов фондов', ingest.nav_holes(), '«Дешёвые фонды» ждут', '«Дешёвые фонды» дальше считаю с пропуском'),
+                                ('открытия не подтверждены', [d for d in unsure() if d < last_open()], 'наблюдения этих дней ждут', 'дальше считаю без наблюдений этих дней')):       # за последний день об открытиях уже сказано, ряды возьмёт ближайшая ночь
+        now_, gone = [d for d in D if awaited(d)], [d for d in D if not awaited(d) and not done(d, f'пропуск: {what}')]
+        if now_:
+            warn(daily(f'{what} за {name(now_)} — {wait}'))
+        if gone:
+            warn(f'{what} за {name(gone)}, за {WAIT} торговых дней собрать не вышло — {over}'); [done(d, f'пропуск: {what}', True) for d in gone]
 
 
 def check():
@@ -223,14 +305,12 @@ def check():
         soft('день', gather, d, y, R)
     if R and filed(d):
         soft('стоимость активов', ingest.fill_nav, R); soft('сверка закрытий', ingest.verify, R, d)
-        if (seen('open') or '') < str(d):          # один раз: после этого наблюдения дня уходят в дневник, и цены под ними не меняются
-            soft('открытия', ingest.final_open, R, d)
     ok = soft('покупки инсайдеров', inputs.insiders, d); think(d)
     if R and ok and cal.is_open(t) and now() < dt.datetime.combine(t, dt.time(9, 10), NY):
         journal.record('morning', t, {k: v for k, v in lists.morning(t, R, ('ins',)).items() if v}, {'ins': t}, None, 'покупки прошлого дня из ленты панели 840')
-    finish()
-    if filed(d) and str(d) not in load(STATE / 'etalon.json', {}) and now() < dt.datetime.combine(t, dt.time(9, 10), NY):
-        soft('сверка с рядами', ingest.etalon, y, d)
+    finish(); p = cal.shift(d, -1)               # места вчерашнего дня в рядах утром ещё пусты: сверяем позавчерашний
+    if filed(p) and str(p) in sure() and str(p) not in load(STATE / 'etalon.json', {}) and now() < dt.datetime.combine(t, dt.time(9, 10), NY):
+        soft('сверка с рядами', ingest.etalon, y, p)
     lost()
 
 
@@ -251,11 +331,11 @@ def monthly():
         P = main_with_holes(T)
     finally:
         build.TAIL = old
-    Q = load(OUT / 'panel.json'); top = str(D[-1]) if (seen('open') or '') >= str(D[-1]) else str(D[-2])        # наблюдения последнего дня пишутся после утренней проверки открытий
+    Q = load(OUT / 'panel.json'); top = str(D[-2]) if str(D[-1]) in map(str, unsure()) else str(D[-1])        # наблюдения последнего дня пишутся, когда подтверждены его открытия
     for a, b in zip(P['rules'], Q['rules']):
         x, z = [{r['date']: float(r['y']) for r in csv.DictReader(open(p / f"obs/{a['id']}.csv")) if cut <= r['date'] <= top} for p in (T, OUT)]
         n = [d for d in set(x) ^ set(z) if a['id'] not in build.OPEN] + [d for d in set(x) & set(z) if abs(x[d] - z[d]) > 2e-5 + 2e-2 * abs(x[d])]
-        if n or abs(a['s'] - b['s']) > 1:
+        if n or a['state'] != b['state'] or not a['dash'] and abs(a['s'] - b['s']) > 1:
             bad[a['id']] = (a['s'], b['s'], sorted(n)[:4])
     shutil.rmtree(T); log('месячная сверка: расхождений нет' if not bad else f'месячная сверка: {bad}')
     if bad:

@@ -11,8 +11,9 @@ from ext import Ext
 
 NAME = {r[0]: r[3] for r in ru.R}; K = json.loads((CODE / 'engine/rules.json').read_text())
 MODE = dict(peers='oc', ins='oc', report='oc', ssr='oc', gaps='oc', traps='lim', hot_s='oc', vix='oc', adr='on', hot_n='on', news='on', cef='cc', funds='cc', rebal='cc', turn='cc', bonds='cc', prefs='cc', exdiv='cc', s1a='cc', flow='ocn', ibit='eve', weekend='idx')
+OPENS = ('oc', 'on', 'lim', 'ocn')                # ход считается от открытия или до него
 FEW = 'неполный снимок'                           # пометка в записи: котировок было меньше 90 %
-IWM = ('peers', 'ins', 'report', 'ssr', 'gaps', 'traps', 'hot_s', 'hot_n', 'exdiv', 's1a')      # правила, чей ход меряется против рынка малых
+AGAINST = dict.fromkeys(('ins', 'report', 'ssr', 'gaps', 'traps', 'hot_s', 'hot_n', 'exdiv', 's1a'), 'IWM') | {'peers': 'SPY'}      # правила, чей ход меряется против рынка: малых компаний или, у соседей, крупных — так же, как в книге
 
 
 def book():
@@ -80,11 +81,11 @@ def restamp():
 
 
 def results():
-    """итог сделки — отдельным файлом, когда выход уже в хранилище. Ход книги до издержек, доля; у правил против рынка — за вычетом фонда малых IWM"""
+    """итог сделки — отдельным файлом, когда выход уже в хранилище. Ход книги до издержек, доля; у правил против рынка — за вычетом его фонда (AGAINST)"""
     d = book(); D = [str(x) for x in Store(STORE, groups=()).days]; last = D[-1]; old = {r['f'] for r in d.lines()}; todo = [(p, o) for p, o in records(d) if o['items'] and o['exit'] <= last and f'{p.parent.name}/{p.stem}.result.json' not in old]
     if not todo:
         return 0
-    first = min(o['entry'] for _, o in todo); S = Store(STORE, D[max(0, D.index(first) - 2)] if first in D else first, last, trim=False); T = {t: (g, i) for g in ('prf', 'fnd', 'stk') for i, t in enumerate(S.g[g].t)}; ix = {str(x): i for i, x in enumerate(S.days)}; X = Ext(STORE); n = 0
+    raw = {str(x) for x in unsure(60)}; first = min(o['entry'] for _, o in todo); S = Store(STORE, D[max(0, D.index(first) - 2)] if first in D else first, last, trim=False); T = {t: (g, i) for g in ('prf', 'fnd', 'stk') for i, t in enumerate(S.g[g].t)}; ix = {str(x): i for i, x in enumerate(S.days)}; X = Ext(STORE); n = 0
 
     def move(t, mode, a, b):
         if t not in T:
@@ -93,11 +94,10 @@ def results():
         return C[b] / O[b] - 1 if mode == 'oc' else O[b] / P[b] - 1 if mode == 'on' else ch(a + 1, b) if mode == 'cc' else (C[a] / O[a]) * (1 + ch(a + 1, b)) - 1
     for p, o in todo:
         m = MODE[o['rule']]; a, b = ix.get(o['entry']), ix.get(o['exit']); it, w, r = o['items'], [], []
-        if m in ('oc', 'on', 'lim', 'ocn') and last in (o['entry'], o['exit']) and (seen('open') or '') < last:       # открытия последнего дня проверит утренний прогон
-            continue
-        if a is None or b is None or any(str(x) not in ix for x in cal.days(dt.date.fromisoformat(o['entry']), dt.date.fromisoformat(o['exit']))):       # в ценах дыра: итог без неё был бы неверным, ждём, пока день соберут
+        gap = a is None or b is None or any(str(x) not in ix for x in cal.days(dt.date.fromisoformat(o['entry']), dt.date.fromisoformat(o['exit'])))
+        if gap or m in OPENS and raw & {o['entry'], o['exit']}:       # дня нет или его открытия не подтверждены: итог был бы неверным, ждём, пока их соберут
             if o['exit'] < str(cal.shift(last_open(), -15)):
-                d.result(o['rule'], o['entry'], dict(x=None, deals=0, lost=len(it), items=[], note='нет цен одного из дней сделки: день потерян или биржа была закрыта', made=utc().isoformat(timespec='seconds'))); n += 1
+                d.result(o['rule'], o['entry'], dict(x=None, deals=0, lost=len(it), items=[], note='нет цен одного из дней сделки: день потерян или биржа была закрыта' if gap else 'нет верных цен открытия', made=utc().isoformat(timespec='seconds'))); n += 1
             continue
         if m == 'idx':
             s = X.series(); v = lambda k, x: float(s[k][np.searchsorted(s[k + '_d'], int(np.datetime64(x).astype(int)), side='right') - 1])
@@ -116,10 +116,26 @@ def results():
             r = [float(S.g[T[t][0]].C[b, T[t][1]]) / lim - 1 for _, t, lim in f]; w = [1.] * len(f); it = [[t, 1, 3000, lim] for _, t, lim in f]
         else:
             r = [move(i[0], m, a, b) for i in it]; w = [i[2] for i in it]
-        r, w = np.array(r, float), np.array(w, float); k = np.isfinite(r); hedge = move('IWM', 'oc' if m == 'lim' else m, a, b) if o['rule'] in IWM else 0.; sd = np.array([i[1] for i in it], float)
+        r, w = np.array(r, float), np.array(w, float); k = np.isfinite(r); hedge = move(AGAINST[o['rule']], 'oc' if m == 'lim' else m, a, b) if o['rule'] in AGAINST else 0.; sd = np.array([i[1] for i in it], float)
         x = float((w[k] * sd[k] * (r[k] - hedge)).sum() / w[k].sum()) if k.any() else None
         d.result(o['rule'], o['entry'], dict(x=None if x is None else round(x, 6), deals=int(k.sum()), lost=int((~k).sum()), items=[[i[0], i[1], None if not np.isfinite(v) else round(float(v), 5)] for i, v in zip(it, r)], hedge=round(float(hedge), 6), made=utc().isoformat(timespec='seconds'))); n += 1
     log(f'итогов записано: {n}'); return n
+
+
+def match():
+    """сколько бумаг утренней записи «Соседей» оказалось и в списке по самим ценам открытия: доход правила посчитан по ним, а торговать пришлось бы утренним списком. {версия: {день: [утром, по открытию, общих]}}.
+    День считается, когда его открытия подтверждены и перед ним нет дня, который ещё собирают"""
+    import lists
+    p = STATE / 'match.json'; Z = load(p, {}); V = Z.setdefault(K['version'], {}); ok = sure(); gap = min((str(h) for h in holes() if awaited(h)), default='9999'); W = {}
+    for f, o in records():
+        d = o['entry']
+        if o['version'] == K['version'] and d not in V and d in ok and d < gap and (STORE / f'live/{d}.npz').exists() and (f.stem == 'peers' or f.stem == 'empty-morning' and 'peers' in o['note'].split(': ')[-1].split(', ')):
+            W[d] = {(t, s) for t, s, *_ in o['items']}
+    if W:
+        for d, L in lists.by_open([dt.date.fromisoformat(d) for d in sorted(W)]).items():
+            b = {(t, s) for t, s, *_ in L}; V[str(d)] = [len(W[str(d)]), len(b), len(W[str(d)] & b)]; log(f'«Соседи» {d}: утром бумаг {len(W[str(d)])}, по открытию {len(b)}, общих {len(W[str(d)] & b)}')
+        dump(p, Z)
+    return len(W)
 
 
 def because(day, what, why):
@@ -181,11 +197,13 @@ def publish():
 
 
 def page(n=16):
-    """строки дневника для страницы: последние записи без списков бумаг"""
+    """строки дневника для страницы: последние записи без списков бумаг. Счёт — только по нынешней версии правил: новая версия начинает его заново, а записи прежней остаются видны с её номером"""
     import publish as pb
     d = book(); R = [(p, o) for p, o in records(d) if o['items']]; st = stamped(d, R); Z = load(STATE / 'missed.json', {}); rows = []
     order = [r[0] for r in ru.R]
     for p, o in sorted(R, key=lambda z: (z[1]['entry'], -order.index(z[1]['rule'])), reverse=True)[:n]:
         t, v = st[p]; r = load(p.with_name(p.stem + '.result.json')); w = {'ok': 'до срока', 'late': 'с опозданием', 'unstamped': 'без отметки'}[v] + (', по неполному снимку' if FEW in o['note'] else '')
-        rows.append(dict(name=NAME[o['rule']], entry=o['entry'], exit=o['exit'], stamp=(f'{t.astimezone(MSK):%d.%m %H:%M} МСК, ' if t else '') + w, x=None if not r or r['x'] is None else round(r['x'] * 100, 2), note='сделок не вышло' if r and r['x'] is None else None))
-    return dict(rows=rows, count=dict(all=len(R), ok=sum(v == 'ok' for _, v in st.values()), late=sum(v != 'ok' for _, v in st.values()), missed=len(Z)), url=f'{pb.REPO_WEB}/tree/ledger')
+        rows.append(dict(name=NAME[o['rule']], entry=o['entry'], exit=o['exit'], stamp=(f'{t.astimezone(MSK):%d.%m %H:%M} МСК, ' if t else '') + w, x=None if not r or r['x'] is None else round(r['x'] * 100, 2), note='сделок не вышло' if r and r['x'] is None else None, version=None if o['version'] == K['version'] else o['version']))
+    V = [(p, o) for p, o in R if o['version'] == K['version']]; a = min((o['entry'] for _, o in V), default='9999'); ok = sum(st[p][1] == 'ok' for p, _ in V)
+    M = list(load(STATE / 'match.json', {}).get(K['version'], {}).values()); q = [sum(x[i] for x in M) for i in range(3)]
+    return dict(rows=rows, match=dict(days=len(M), morning=q[0], open=q[1], common=q[2]), count=dict(version=K['version'], since=a if V else None, all=len(V), ok=ok, late=len(V) - ok, missed=sum(k[:10] >= a for k in Z)), url=f'{pb.REPO_WEB}/tree/ledger')

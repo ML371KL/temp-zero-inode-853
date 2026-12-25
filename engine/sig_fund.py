@@ -8,7 +8,7 @@ def cef(c,t0=260,top=20,hold=.4,cost=17e-4,fee3=.03,part=.2):
     f=c.f; j=np.array([i for i,k in enumerate(f.A['kind']) if k=='cef']); n=len(j); mu=np.array([any(z in f.A['name'][i].lower() for z in MUNI) for i in j]); C,V,P,N=[np.asarray(x[:,j],float) for x in(f.C,f.V,f.P,f.N)]
     with np.errstate(all='ignore'):
         r=C/P-1; r[np.abs(r)>.3]=np.nan; adv=np.asarray(rmed(C*V),float); adv=np.vstack([adv[:1]*np.nan,adv[:-1]]); d=np.vstack([C[:1]*np.nan,(C/N-1)[:-1]]); d[np.abs(d)>.6]=np.nan
-    g=np.isfinite(d); s=np.cumsum(np.where(g,d,0),0); k=np.cumsum(g,0); m=np.full_like(d,np.nan); m[252:]=(s[252:]-s[:-252])/np.maximum(k[252:]-k[:-252],1); m[252:][(k[252:]-k[:-252])<150]=np.nan; sc=(d-m)+.25*d; ok=np.isfinite(sc)&(adv>=3e5)&(C>3)&np.isfinite(r); x=np.full(c.T,np.nan); cnt=np.zeros(c.T); pos=np.zeros(n); pg=np.zeros(c.T); pc=np.zeros(c.T); LS=[]
+    g=np.isfinite(d); s=np.cumsum(np.where(g,d,0),0); k=np.cumsum(g,0); m=np.full_like(d,np.nan); m[252:]=(s[252:]-s[:-252])/np.maximum(k[252:]-k[:-252],1); m[252:][(k[252:]-k[:-252])<150]=np.nan; sc=(d-m)+.25*d; ok=np.isfinite(sc)&(adv>=3e5)&(P>3)&np.isfinite(C); x=np.full(c.T,np.nan); cnt=np.zeros(c.T); pos=np.zeros(n); pg=np.zeros(c.T); pc=np.zeros(c.T); pq=np.zeros(c.T); LS=[]
     for t in range(t0,c.T-1):
         rk=np.full(n,np.nan)
         for h in(mu,~mu):
@@ -16,9 +16,9 @@ def cef(c,t0=260,top=20,hold=.4,cost=17e-4,fee3=.03,part=.2):
             if len(i)>=10: rk[i]=(np.argsort(np.argsort(sc[t,i]))+.5)/len(i)
         y=r[t+1]; a,b=(rk<part)&np.isfinite(y),(rk>1-part)&np.isfinite(y)
         if a.sum()>=5 and b.sum()>=5: x[t+1]=y[a].mean()-y[b].mean(); cnt[t+1]=a.sum()+b.sum()
-        kL,kS=(pos>0)&(rk<hold),(pos<0)&(rk>1-hold); o=np.argsort(np.where(np.isfinite(rk),rk,9)); ad=[i for i in o if rk[i]<.12 and not kL[i]][:max(top-int(kL.sum()),0)]; o2=np.argsort(-np.where(np.isfinite(rk),rk,-9)); a2=[i for i in o2 if rk[i]>.88 and not kS[i]][:max(top-int(kS.sum()),0)]; new=np.zeros(n); new[kL]=1; new[ad]=1; new[kS]=-1; new[a2]=-1; ch=np.abs(new-pos).sum()/top; pos=new; y=np.nan_to_num(y); pg[t+1]=.5*((y[pos>0].sum()-y[pos<0].sum())/top); pc[t+1]+=.5*fee3/252; pc[t]+=.5*ch*cost
+        kL,kS=(pos>0)&(rk<hold),(pos<0)&(rk>1-hold); o=np.argsort(np.where(np.isfinite(rk),rk,9)); ad=[i for i in o if rk[i]<.12 and not kL[i]][:max(top-int(kL.sum()),0)]; o2=np.argsort(-np.where(np.isfinite(rk),rk,-9)); a2=[i for i in o2 if rk[i]>.88 and not kS[i]][:max(top-int(kS.sum()),0)]; new=np.zeros(n); new[kL]=1; new[ad]=1; new[kS]=-1; new[a2]=-1; ch=np.abs(new-pos).sum()/top; pos=new; y=np.nan_to_num(y); pg[t+1]=.5*((y[pos>0].sum()-y[pos<0].sum())/top); pc[t+1]+=.5*fee3/252; pc[t]+=.5*ch*cost; pq[t]=.25*ch
         if t==c.T-2: LS=[[f.t[j[i]] for i in np.flatnonzero(pos>0)],[f.t[j[i]] for i in np.flatnonzero(pos<0)]]
-    return dict(x=x,n=cnt,pg=pg,pc=pc,now=LS)
+    return dict(x=x,n=cnt,pg=pg,pc=pc,pq=pq,now=LS)       # pq — новые позиции дня, доля счёта (половина оборота)
 def month_windows(c,a,b,full=True):
     """пары (вход, выход) вокруг последнего торгового дня месяца: закрытие дня e+a → закрытие дня e+b"""
     return [(e+a,e+b) for e in np.flatnonzero(c.last) if e+a>=1 and e+b<c.T]
@@ -34,11 +34,18 @@ def turn(c,cost=12e-4,F=('PCEF','YYY','XMPT','FCEF','CEFS')):
 def rf(c,s):
     """ставка векселя на день, доля"""
     d,v=s['DGS3MO_d'],s['DGS3MO']; i=np.searchsorted(d,c.D.astype('datetime64[D]').astype(int),side='right')-1; r=v[np.clip(i,0,len(v)-1)]/25200; return np.r_[0,r[:-1]]
-def rebal(c,s):
-    """«Перебалансировка»: последние пять дней месяца против того, что с начала месяца обогнало, — S&P или 7–10-летние казначейские; размер — 0,8 % риска в день, не больше 1,2 счёта."""
+def lead(c,s):
+    """кто с начала месяца впереди, S&P или казначейские, — что видно в час решения каждого дня: в дни со снимком — по ценам 15:40 (из 175 дней 2024–2026 знак сменился бы один раз)"""
     r=rf(c,s); X=c.f.one('SPY')['cc']-r; I=c.f.one('IEF')['cc']-r; cum=np.zeros(c.T)
     for i in range(1,c.T): cum[i]=(cum[i-1] if c.M[i]==c.M[i-1] else 0)+np.nan_to_num(X[i]-I[i])
-    v=rsd(X,63,31); v=np.r_[np.nan,v[:-1]]; full=c.M<c.M[-1]; w=np.where((c.doe>=-5)&full,-np.sign(np.r_[0,cum[:-1]]),0)*np.nan_to_num(np.clip(.008/v,0,1.2)); g=w*np.nan_to_num(X); return months(c,g,w,.5e-4,-5)
+    see=cum.copy(); a,b=c.f.ix['SPY'],c.f.ix['IEF']
+    for t in c.S.snap:
+        q=c.S.late(t,'fnd')['P']; x=q[a]/c.f.P[t,a]-q[b]/c.f.P[t,b]; see[t]=(cum[t-1] if t and c.M[t]==c.M[t-1] else 0)+x if np.isfinite(x) else cum[t]
+    return see
+def rebal(c,s):
+    """«Перебалансировка»: последние пять дней месяца против того, что с начала месяца обогнало, — S&P или 7–10-летние казначейские; размер — 0,8 % риска в день, не больше 1,2 счёта."""
+    r=rf(c,s); X=c.f.one('SPY')['cc']-r; see=lead(c,s)
+    v=rsd(X,63,31); v=np.r_[np.nan,v[:-1]]; full=c.M<c.M[-1]; w=np.where((c.doe>=-5)&full,-np.sign(np.r_[0,see[:-1]]),0)*np.nan_to_num(np.clip(.008/v,0,1.2)); g=w*np.nan_to_num(X); return months(c,g,w,.5e-4,-5)
 def bonds(c,s):
     """«Казначейские в конце месяца»: последние четыре дня, SHY, IEI, IEF равного риска."""
     r=rf(c,s); G=np.zeros(c.T); W=np.zeros(c.T); full=c.M<c.M[-1]; K=np.zeros(c.T)
@@ -66,29 +73,37 @@ def news(c,s,cal,cost=2e-4):
 def series(c,s,n):
     """индекс, приведённый к дням биржи; пропуск — последнее известное"""
     d,v=s[n+'_d'],s[n]; i=np.searchsorted(d,c.D.astype('datetime64[D]').astype(int),side='right')-1; o=v[np.clip(i,0,len(v)-1)].astype(float); o[i<0]=np.nan; return o
+def held(b,lo=.2,hi=.5):
+    """удержание фонда: купили, когда закрылся ниже lo своего размаха, держим, пока не закроется выше hi. b — место в размахе по дням"""
+    o=np.zeros(len(b)); p=0
+    for t,x in enumerate(b): p=1 if x<lo else 0 if x>hi else p; o[t]=p
+    return o
 def funds(c,t0=300,lo=.2,hi=.5):
-    """«Возврат фондов»: фонд закрылся в нижней пятой своего дня — купить на закрытии, продать, когда закроется выше середины. Широкий срез: все ликвидные фонды без плеча, следующий день после слабого закрытия минус средний фонд в тот же день."""
-    f=c.f; j=np.array([i for i,b in enumerate(f.A['big']) if b and f.A['kind'][i]=='etf' and not f.A['lev'][i]]); C,H,L,V,P=[np.asarray(x[:,j],float) for x in(f.C,f.H,f.L,f.V,f.P)]
-    with np.errstate(all='ignore'): r=C/P-1; r[np.abs(r)>.35]=np.nan; b=np.where(H>L,(C-L)/np.where(H>L,H-L,1),np.nan)
+    """«Возврат фондов»: фонд закрылся в нижней пятой своего дня — купить на закрытии, продать, когда закроется выше середины. Широкий срез: все ликвидные фонды без плеча, следующий день после слабого закрытия минус средний фонд в тот же день.
+    Место в размахе — по снимку 15:40, где он есть; оборот — по вчерашний день."""
+    f=c.f; j=np.array([i for i,b in enumerate(f.A['big']) if b and f.A['kind'][i]=='etf' and not f.A['lev'][i]]); C,V,P=[np.asarray(x[:,j],float) for x in(f.C,f.V,f.P)]; b=clv(c,f,j)
+    with np.errstate(all='ignore'): r=C/P-1; r[np.abs(r)>.35]=np.nan
     a=np.asarray(rmed(C*V),float); x=np.full(c.T,np.nan); n=np.zeros(c.T)
     for t in range(t0,c.T-1):
-        u=(a[t]>=5e7)&np.isfinite(b[t])&np.isfinite(r[t+1]); w=u&(b[t]<lo)
+        u=(a[t-1]>=5e7)&np.isfinite(b[t])&np.isfinite(r[t+1]); w=u&(b[t]<lo)
         if u.sum()>=30 and w.sum()>=3: x[t+1]=r[t+1,w].mean()-r[t+1,u].mean(); n[t+1]=w.sum()
-    pg=np.zeros(c.T); pc=np.zeros(c.T); K=('SPY','QQQ','IWM')
+    pg,pc,pq=np.zeros(c.T),np.zeros(c.T),np.zeros(c.T); K=('SPY','QQQ','IWM')
     for k in K:
-        q=f.ix[k]; h=np.searchsorted(j,q); p=0
+        q=f.ix[k]; h=np.searchsorted(j,q)
         if h>=len(j) or j[h]!=q: continue
-        for t in range(t0,c.T-1):
-            o=p; p=1 if b[t,h]<lo else 0 if b[t,h]>hi else p; pg[t+1]+=p*np.nan_to_num(r[t+1,h])/3; pc[t]+=abs(p-o)*1.2e-4/3
-    return dict(x=x,n=n,pg=pg,pc=pc)
+        p=held(b[t0:c.T-1,h],lo,hi); d=np.diff(np.r_[0,p]); pg[t0+1:]+=p*np.nan_to_num(r[t0+1:,h])/3; pc[t0:-1]+=np.abs(d)*1.2e-4/3; pq[t0:-1]+=np.maximum(d,0)/3
+    return dict(x=x,n=n,pg=pg,pc=pc,pq=pq)
 def prefs(c,hold=10):
-    """«Префы в конце месяца»: в последний день месяца преф или биржевая облигация упала на 1,5 своих ско и на 1 % сильнее группы — купить на закрытии. Ход за 10 дней против медианы группы."""
+    """«Префы в конце месяца»: в последний день месяца преф или биржевая облигация упала на 1,5 своих ско и на 1 % сильнее группы — купить на закрытии. Ход за 10 дней против медианы группы.
+    Падение дня — по снимку 15:40, где он есть: половина продаж фондов приходится на сам аукцион закрытия, и к 15:40 таких бумаг вдвое меньше. Порог цены $5 и середина группы в такие дни — тоже по снимку."""
     g=c.S.g['prf']; C,V,P=[np.asarray(x,float) for x in(g.C,g.V,g.P)]
     with np.errstate(all='ignore'): r=np.clip(C/P-1,-.5,.5)
     r[~(C>5)]=np.nan; s=np.asarray(rstd(r,63,30),float); a=np.asarray(rmed(C*V),float); lr=np.cumsum(np.log1p(np.nan_to_num(r)),0); R=[]
     for e in np.flatnonzero(c.last):
         if e<70 or e+hold>=c.T: continue
-        m=np.nanmedian(r[e]); x=r[e]-m; u=np.flatnonzero((a[e-1]>=1e5)&(s[e-1]>.002)&(x<=-.01)&(x<=-1.5*s[e-1])&np.isfinite(C[e+hold])); al=np.isfinite(r[e])&np.isfinite(C[e+hold])
+        q=c.S.late(e,'prf')
+        with np.errstate(all='ignore'): rl=r[e] if q is None else np.where((q['P']>5)&np.isfinite(C[e]),np.clip(q['P']/P[e]-1,-.5,.5),np.nan)      # от закрытия нужно лишь то, что сделка в этот день была
+        m=np.nanmedian(rl); x=rl-m; u=np.flatnonzero((a[e-1]>=1e5)&(s[e-1]>.002)&(x<=-.01)&(x<=-1.5*s[e-1])&np.isfinite(C[e+hold])); al=np.isfinite(rl)&np.isfinite(C[e+hold])
         if len(u): y=np.exp(lr[e+hold]-lr[e])-1; md=np.median(y[al]); z=y[u]-md; R.append((e,e+hold,z.mean(),(np.clip(z,-.3,.3)-60e-4).sum()*min(3000,90000/len(u))/1e5,len(u)))
     return np.array(R)
 def vix(c,s,vx,lo=0.,hi=.10):

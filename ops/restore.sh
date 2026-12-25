@@ -16,5 +16,5 @@ mkdir -p "$VAR/restore-src"; cp "$HIST"/20*.npz "$HIST"/hour.csv.gz "$VAR/restor
 chown -R $ME:$ME "$VAR"; chmod 750 "$VAR"
 # отдельным юнитом: файл настроек написан для systemd, а не для оболочки; потолок памяти здесь выше обычного — столбцы таблиц собираются один раз
 systemd-run --wait --pipe --quiet --collect -p User=$ME -p Group=$ME -p EnvironmentFile=/usr/local/etc/$ME/env -p WorkingDirectory=$LIB -p MemoryMax=2500M -p Nice=15 --setenv=HOME=$VAR --setenv=PYTHONDONTWRITEBYTECODE=1 "$LIB/.venv/bin/python" "$LIB/ops/restore.py"
-for t in morning closing close night check weekly monthly; do systemctl start $ME-$t.timer; done
+for t in morning closing opens close night check weekly monthly; do systemctl start $ME-$t.timer; done
 echo 'таймеры включены; догнать пропущенное сразу: systemctl start strategy853@check'

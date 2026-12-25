@@ -5,7 +5,7 @@ import types
 from common import *
 import numpy as np
 import collect as co, plan, rules as ru, sig_adr as sa, sig_day as sd, sig_evt as se, sig_fund as sf, sig_hot as sh, sig_ins as si
-from ctx import Ctx, rmean, rsd
+from ctx import Ctx, clv, rmean, rsd
 from ext import Ext
 from store import Store, F6
 from yahoo import symbol
@@ -16,15 +16,25 @@ CLOSING = ('adr', 'hot_n', 'cef', 'funds', 'ibit', 'turn', 'rebal', 'bonds', 'pr
 EVENING = ('hot_s', 'flow', 'vix')                                                # решает закрытие, вход на следующем открытии
 
 
-def pre_row(q, day):
-    """строка до открытия: вчерашнее закрытие с учётом сегодняшних выплаты и сплита; открытие — сделка до открытия, иначе середина котировки, иначе вчерашняя цена"""
+FRESH = 10                                        # минут к моменту снимка: сделка старше — уже не цена. Разрыв от 3 % к открытию исчезал у 3 % бумаг со сделкой не старше десяти минут, у 16 % — старше, у 46 % — старше получаса (57 дней, 689 бумаг)
+
+
+def moment(R, day):
+    """момент снимка до открытия — самая свежая сделка в нём: у ходовых бумаг они идут каждую секунду. 0 — сделок сегодня не было"""
+    return max((q['preMarketTime'] for q in R if q.get('preMarketTime') and day_of(q['preMarketTime']) == day), default=0)
+
+
+def pre_row(q, day, at=None):
+    """строка до открытия: вчерашнее закрытие с учётом сегодняшних выплаты и сплита; открытие — сделка не старше FRESH минут к моменту снимка at, иначе середина двусторонней котировки, иначе вчерашняя цена.
+    Свежей сделке верим и одной, и вдали от котировки: котировка Yahoo до открытия врёт чаще (23.12.2026 при споре сделка была ближе к открытию у 27 бумаг из 29).
+    Слабое место — разрыв от 3 %, который за последние девять минут создала одна сделка: таких 2 % и подтверждается половина. Отсев снял бы поровну ложных и настоящих (10 и 10), поэтому его нет"""
     p, t = q.get('regularMarketPrice'), q.get('regularMarketTime')
     if not p or not t or day_of(t) >= day or (day - day_of(t)).days > 7:
         return None
     dv, sp = co.actions(q, day); P = (p - dv) / sp if sp else p - dv; b, a = q.get('bid'), q.get('ask'); m = q.get('preMarketPrice'); mt = q.get('preMarketTime')
     if q.get('marketState') == 'REGULAR' and q.get('regularMarketOpen'):
         return None
-    O = m if m and mt and day_of(mt) == day else (a + b) / 2 if a and b and 0 < a - b < .01 * a and abs((a + b) / 2 / P - 1) < .5 else P
+    O = m if m and mt and day_of(mt) == day and (at or now().timestamp()) - mt <= FRESH * 60 else (a + b) / 2 if a and b and 0 < a - b < .01 * a and abs((a + b) / 2 / P - 1) < .5 else P
     if min(abs(O / P * k - 1) for k in (2, 3, 4, 5, 8, 10, 15, 20, 25, 30, 40, 50, .5, 1 / 3, .25, .2, .1)) < .03 and not 1 / 1.45 < O / P < 1.45:
         return None                                # похоже на сплит, о котором котировка ещё не сказала: такая ночь — не движение цены
     return O, O, O, O, 0., P
@@ -60,6 +70,11 @@ def shadow(day, R=None, row=None, ahead=11):
                 if m:
                     new[0] = add[g][:, F6.index(f)]
             G.X[f] = np.vstack([G.X[f], new])
+    if m and row is close_row:                     # правила со входом на закрытии берут сегодняшний день из снимка тем же путём, что и расчёт (Store.late)
+        S.snap[n - 1] = {}
+        for g in S.g:
+            for f, i in (('P', 3), ('H', 1), ('L', 2), ('V', 4)):
+                a = np.full(int(S.w[g].max()) + 1, np.nan); a[S.w[g]] = add[g][:, i]; S.snap[n - 1][f'{g}_{f}'] = a
     S.days = np.array(days, 'datetime64[D]'); S.T = len(days); S.year = S.days.astype('datetime64[Y]').astype(int) + 1970; S.month = S.days.astype('datetime64[M]').astype(int)
     return S, n - 1
 
@@ -82,9 +97,9 @@ def _plain(L):
 
 def morning(day, R, only=MORNING):
     """списки на открытие дня day по ценам до открытия"""
-    S, T = shadow(day, R, pre_row, 1); c = Ctx(S); X = Ext(STORE); o = {}; A = {symbol(t): t for t in c.k.t}
+    at = moment(R, day); S, T = shadow(day, R, lambda q, d: pre_row(q, d, at), 1); c = Ctx(S); X = Ext(STORE); o = {}; A = {symbol(t): t for t in c.k.t}
     if 'peers' in only:
-        o['peers'] = _book(c, sd.peers(c, t0=T, sane=False), 't', T)
+        o['peers'] = _book(c, sd.peers(c, t0=T), 't', T)
     if 'ssr' in only:
         o['ssr'] = _book(c, sd.ssr(c, t0=T), 't', T)
     if 'gaps' in only:
@@ -107,6 +122,11 @@ def morning(day, R, only=MORNING):
     if 'ins' in only:
         Z = si.build(c, X.ins()); o['ins'] = _book(c, si.ins(c, Z, si.pred(c, Z, json.load(open(ru.M / 'ins.json')))), 't', T)
     return o
+
+
+def by_open(days):
+    """«Соседи»: какими вышли бы списки прошедших дней по самим ценам открытия. С ними сверяются утренние записи: утром этих цен ещё нет"""
+    S, _ = shadow(max(days), ahead=0); c = Ctx(S); T = {d: S.idx(str(d)) for d in days}; E = sd.peers(c, t0=min(T.values())); return {d: _book(c, E, 't', t) for d, t in T.items()}
 
 
 def closing(day, R):
@@ -137,16 +157,7 @@ def _exdiv(c, T, ex):
 
 
 def _funds(c, T):
-    o = []
-    for t in ('SPY', 'QQQ', 'IWM'):
-        j = c.f.ix[t]; C, H, L = [np.asarray(c.f.X[k][:T + 1, j], float) for k in ('C', 'H', 'L')]; p = 0
-        with np.errstate(all='ignore'):
-            b = np.where(H > L, (C - L) / np.where(H > L, H - L, 1), np.nan)
-        for x in b[-120:]:
-            p = 1 if x < .2 else 0 if x > .5 else p
-        if p:
-            o.append([t, 1, round(1 / 3, 4), None])
-    return o
+    j = np.array([c.f.ix[t] for t in ('SPY', 'QQQ', 'IWM')]); b = clv(c, c.f, j); return [[t, 1, round(1 / 3, 4), None] for i, t in enumerate(('SPY', 'QQQ', 'IWM')) if sf.held(b[T - 119:T + 1, i])[-1]]
 
 
 def _rebal(c, s, T):

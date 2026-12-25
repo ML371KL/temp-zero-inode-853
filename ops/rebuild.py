@@ -1,15 +1,27 @@
 """Дни, которые не записали вовремя: собрать файлы дня из дневных рядов Yahoo по одной бумаге. Около 5 500 запросов, 40–50 минут, поэтому по частям:
 сделанное лежит в rebuild.jsonl, ночной прогон и выходные продолжают с того же места. Один обход закрывает все дни, потерянные к его началу: ряд отдаёт месяц.
-Прежде чем дописать день в хранилище, требуем то же, что от снимка: цены у 90 % бумаг, торговавшихся накануне."""
+Прежде чем дописать день в хранилище, требуем то же, что от снимка: цены у 90 % бумаг, торговавшихся накануне.
+Отсюда же берутся открытия дня, за который верного снимка не было (opens)."""
 import json, time
 from common import *
 import numpy as np
 import collect as co, ingest
-from feed import Shut, ask
+from feed import SHUT, Shut, ask, latest, read
 from store import Store
 from yahoo import YahooError
 
-GR, PART = ingest.GR, STATE / 'rebuild.jsonl'
+GR, PART, OPART = ingest.GR, STATE / 'rebuild.jsonl', STATE / 'opens.jsonl'
+NIGHTS = 3                                       # столько ночей подряд одна и та же бумага отвечает ошибкой, а остальные нет — дальше считаем её пустой
+MAIN = ('SPY', 'QQQ', 'IWM')                     # без этих дня не бывает: пустыми не считаем никогда
+
+
+def alive(y):
+    """источник отвечает, а ошибки — у самих бумаг: SPY спрашивается мимо предохранителя «три отказа подряд»"""
+    y.bad = 0
+    try:
+        y.chart(MAIN[0], rng='5d'); return True
+    except (YahooError, KeyError, IndexError, TypeError):
+        y.bad = SHUT; return False
 
 
 def row(day, bars, divs, sp):
@@ -25,18 +37,25 @@ def todo(day):
     """[(группа, номер, что спросить)]: сначала фонды — их мало, а правил на них много, — потом акции и префы по обороту"""
     A = load(STORE / 'assets.json'); al = load(STATE / 'alias.json', {}); D = Store(STORE, groups=()).days; a = [str(x) for x in D if x < np.datetime64(day)][-10:]; S = Store(STORE, a[0], fields={g: ('C', 'V') for g in GR}, trim=False); o = {}
     for g in GR:
-        with np.errstate(all='ignore'):
-            m = np.nanmax(S.g[g].C * S.g[g].V, 0)
-        o[g] = [(g, int(i), ask(A[g]['t'][i], al)) for i in np.argsort(-np.nan_to_num(m, nan=-1), kind='stable') if np.isfinite(m[i])]
+        m = np.nan_to_num(S.g[g].C * S.g[g].V, nan=-1).max(0); o[g] = [(g, int(i), ask(A[g]['t'][i], al)) for i in np.argsort(-m, kind='stable') if m[i] >= 0]
     return o['fnd'] + [('nav', i, 'X' + A['fnd']['t'][i] + 'X') for _, i, _ in o['fnd'] if A['fnd']['kind'][i] == 'cef' and len(A['fnd']['t'][i]) <= 4] + o['stk'] + o['prf']
 
 
-def collect(y, days, minutes):
-    """спросить, сколько успеем; возвращает дни этого обхода, если спрошены все, иначе пусто"""
-    if not PART.exists():
-        PART.write_text(json.dumps(list(map(str, days))) + '\n')
-    L = PART.read_text().splitlines(); days = [dt.date.fromisoformat(d) for d in json.loads(L[0])]; have = {(x[0], x[1]) for x in map(json.loads, L[1:])}; T = [x for x in todo(days[0]) if x[:2] not in have]; end = time.time() + minutes * 60; n = 0
-    with open(PART, 'a') as f:
+def collect(y, days, minutes, part=PART, todo=todo):
+    """спросить, сколько успеем; возвращает дни этого обхода, если спрошены все, иначе пусто.
+    Бумагу с ошибкой спросим следующей ночью; та же ошибка NIGHTS ночей подряд при живом источнике — бумага пустая: одна не должна держать весь день"""
+    fail = part.with_suffix('.fail')
+    if not part.exists():
+        part.write_text(json.dumps(list(map(str, days))) + '\n'); fail.unlink(missing_ok=True)
+    L = part.read_text().splitlines(); days = [dt.date.fromisoformat(d) for d in json.loads(L[0])]; have = {(x[0], x[1]) for x in map(json.loads, L[1:])}; T = [x for x in todo(days[0]) if x[:2] not in have]; end = time.time() + minutes * 60; n = 0; Z = load(fail, {}); night = str(now().date()); miss = []; empty = []
+    with open(part, 'a') as f:
+        def blame():
+            """ошибки были у самих бумаг: ночь засчитана каждой, у кого их набралось NIGHTS — в пустые"""
+            for g, i, s in miss:
+                k = f'{g}|{i}'; Z[k] = sorted({*Z.get(k, []), night})
+                if len(Z[k]) >= NIGHTS and s not in MAIN:
+                    f.write(json.dumps([g, i, *[None] * len(days)]) + '\n'); empty.append(s)
+            miss.clear()
         for g, i, s in T:
             if time.time() > end:
                 break
@@ -45,21 +64,29 @@ def collect(y, days, minutes):
             except Shut as e:
                 log(e); break
             except YahooError:
-                if y.bad:                          # отказ источника: спросим в следующий раз
+                if y.bad:                          # отказ источника или этой бумаги? Скажут соседние ответы, а после SHUT отказов подряд — SPY
+                    miss.append((g, i, s))
+                    if y.bad >= SHUT and alive(y):
+                        blame()
                     continue
                 b, dv, sp = [], {}, {}             # такой бумаги у него нет: больше не спрашиваем
             except (KeyError, IndexError, TypeError):
                 b, dv, sp = [], {}, {}
-            f.write(json.dumps([g, i, *(next((q[4] for q in b if day_of(q[0]) == d), None) if g == 'nav' else row(d, b, dv, sp) for d in days)]) + '\n'); n += 1
-    log(f'сборка дней {", ".join(map(str, days))}: спрошено {n}, осталось {len(T) - n}'); return days if n == len(T) else []
+            f.write(json.dumps([g, i, *(next((q[4] for q in b if day_of(q[0]) == d), None) if g == 'nav' else row(d, b, dv, sp) for d in days)]) + '\n'); n += 1; blame()
+        if miss and y.bad < SHUT and alive(y):
+            blame()
+    dump(fail, Z); m = len(T) - n - len(empty); log(f'ряды за {", ".join(map(str, days))}: спрошено {n}, осталось {m}')
+    if empty:
+        log(f'{NIGHTS} ночи подряд отвечают ошибкой, считаю пустыми и собираю без них: {", ".join(empty[:20])}, всего {len(empty)}')
+    return [] if m else days
 
 
 def write(days):
-    """собранное → файлы дней и крупные выплаты"""
+    """собранное → файлы дней и крупные выплаты; возвращает записанные дни"""
     import inputs
-    A = load(STORE / 'assets.json'); L = [json.loads(x) for x in PART.read_text().splitlines()[1:]]
+    o = []; A = load(STORE / 'assets.json'); L = [json.loads(x) for x in PART.read_text().splitlines()[1:]]
     for q, day in enumerate(days):
-        if (STORE / f'live/{day}.npz').exists():
+        if (STORE / f'live/{day}.npz').exists() or not awaited(day):       # срок вышел, пока собирали: позже дня уже записаны наблюдения с пропуском, задним числом их не меняем
             continue
         X = {f'{g}_{f}': np.full(len(A[g]['t']), np.nan, np.float32) for g in GR for f in 'OHLCVP'}; X['fnd_N'] = np.full(len(A['fnd']['t']), np.nan, np.float32); big = []
         for g, i, *r in L:
@@ -76,8 +103,8 @@ def write(days):
             n = co.write(STORE, str(day), X, A, ingest.prev_close(day)[0])
         except ValueError as e:
             PART.unlink(); raise Alarm(daily(f'сборка дня {day}: {e}')) from e
-        inputs.append('divs.csv', sorted(big, key=lambda r: r['ticker']), ('ticker', 'date')); log(f'день {day} собран из рядов: акций {n}')
-    PART.unlink()
+        sure(day, 'ряды Yahoo'); inputs.append('divs.csv', sorted(big, key=lambda r: r['ticker']), ('ticker', 'date')); log(f'день {day} собран из рядов: акций {n}'); o.append(day)
+    PART.unlink(); return o
 
 
 def shut(y, day):
@@ -95,17 +122,55 @@ def shut(y, day):
 def step(y, minutes=25):
     """собрать потерянные дни; истина — хранилище изменилось. Последний закрытый день не трогаем: вечером и ночью его закрытия в рядах ещё пусты, а котировки за него живы до утра"""
     import inputs
-    H = [h for h in holes() if last_open() - dt.timedelta(27) < h < last_open()]
+    H = [h for h in holes() if awaited(h) and h < last_open()]
     for h in [h for h in H if not PART.exists() and shut(y, h)]:
         closures(h); H.remove(h); warn(f'{h} биржа была закрыта: день вычеркнут из календаря панели. Внести дату в ops/closures.json')
+    if PART.exists() and not any(awaited(dt.date.fromisoformat(d)) for d in json.loads(PART.open().readline())):
+        PART.unlink()
     days = collect(y, H, minutes) if H or PART.exists() else []
     if not days:
         return False
-    write(days)
+    days = write(days)
     for d in days:
-        for name, f, *a in (('отчёты', inputs.earn, d), ('первый час', inputs.hours, y, str(d))):
+        q = latest('last', d)
+        for name, f, *a in (('снимок 15:40', ingest.late_file, read(q) if q else None, d), ('отчёты', inputs.earn, d), ('первый час', inputs.hours, y, str(d))):
             try:
                 f(*a)
             except Exception as e:                 # день уже собран: без этих входов два правила его пропустят
                 log(f'{name} за {d}: {e!r}'[:200])
-    return True
+    return bool(days)
+
+
+def nasdaq(day):
+    """чьё открытие проверять рядом: только у NASDAQ дневное бывает неверным. Акции с оборотом дня от $0,5 млн — мельче правила «от открытия» почти не берут — и QQQ"""
+    A = load(STORE / 'assets.json'); al = load(STATE / 'alias.json', {}); Z = np.load(STORE / f'live/{day}.npz'); v = np.nan_to_num(Z['stk_C'] * Z['stk_V']); return [('fnd', A['fnd']['t'].index('QQQ'), 'QQQ')] + [('stk', int(i), ask(A['stk']['t'][i], al)) for i in np.argsort(-v, kind='stable') if v[i] >= 5e5 and A['stk']['ex'][i] == 'NASDAQ']
+
+
+def opens(y, minutes=25):
+    """открытия дней, за которые верного снимка не было: около 1 900 запросов, 15 минут, не успели — продолжит следующая ночь. Ряд заполняется к середине следующего торгового дня: пока у QQQ на месте дня пусто, остальных не спрашиваем.
+    Подтверждаем день, если открытие пришло у 90 % бумаг; закрытие ряда обязано совпасть с нашим. Истина — файлы дней изменились"""
+    W = [d for d in unsure() if now() > close_time(d) + dt.timedelta(hours=20)]
+    if W and not OPART.exists():
+        try:
+            B = {day_of(b[0]) for b in y.chart('QQQ', rng='1mo')[1]}
+        except (YahooError, KeyError, IndexError, TypeError) as e:
+            log('открытия из рядов:', repr(e)[:120]); B = set()
+        W = [d for d in W if d in B]
+    days = collect(y, W, minutes, OPART, nasdaq) if W or OPART.exists() else []; L = [json.loads(x) for x in OPART.read_text().splitlines()[1:]] if days else []; done = False
+    for q, day in enumerate(days):
+        Z = np.load(STORE / f'live/{day}.npz'); O = {g: Z[f'{g}_O'].copy() for g in ('stk', 'fnd')}; m = n = big = 0
+        for g, i, *r in L:
+            c, p, r = Z[f'{g}_C'][i], Z[f'{g}_P'][i], r[q]
+            if not np.isfinite(c):
+                continue
+            m += 1
+            if r and r[0] and abs(r[3] / c - 1) < .002:
+                n += 1; old = O[g][i]
+                if np.isfinite(old) or abs(r[0] / p - 1) <= .12:       # выброшенное подозрительное открытие с тем же разрывом не возвращаем
+                    big += not abs(old / r[0] - 1) <= .002; O[g][i] = r[0]
+        log(f'открытия {day} из рядов: пришли у {n} бумаг из {m}, поправлено больше чем на 0,2 % — {big}')
+        if n >= .9 * m:
+            ingest.amend(day, lambda X: X.update({f'{g}_O': v for g, v in O.items()})); sure(day, 'ряды Yahoo'); done = True
+    if days:
+        OPART.unlink()
+    return done
