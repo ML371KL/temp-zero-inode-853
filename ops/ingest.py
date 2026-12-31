@@ -139,10 +139,12 @@ def differ(R, A, pc, day, only=None):
 
 
 def check_open(day, X, A, y, limit=40):
-    """подозрительное открытие: разрыв больше 12 % и больше чем на 1 % мимо первой минуты торгов — открытие дня выбрасываем. Файл дня к этому часу уже записан: отказ рядов его не задержит"""
+    """подозрительное открытие: разрыв больше 12 % и больше чем на 1 % мимо первой минуты торгов — открытие дня выбрасываем. Файл дня к этому часу уже записан: отказ рядов его не задержит.
+    Открытие NASDAQ из годного снимка не проверяем: это цена биржи, и от первой сделки она законно отличается (28–30.12.2026 так выбросило 11 верных из 11)"""
+    real = sure().get(str(day), '').startswith('снимок'); nq = np.array([x == 'NASDAQ' for x in A['stk']['ex']])[:len(X['stk_O'])]
     with np.errstate(all='ignore'):
         g = np.abs(X['stk_O'] / X['stk_P'] - 1); dv = X['stk_C'] * X['stk_V']
-    u = np.flatnonzero((g > .12) & (dv > 3e6)); u = u[np.argsort(-dv[u])]; bad, n = [], 0
+    u = np.flatnonzero((g > .12) & (dv > 3e6) & ~(nq & real)); u = u[np.argsort(-dv[u])]; bad, n = [], 0
     for j in u[:limit]:
         try:
             _, b, _, _ = y.chart(ask(A['stk']['t'][j]), interval='1m', rng='1d')
@@ -211,7 +213,7 @@ def final_open(R, day, how='снимок'):
 
 
 def edge(day):
-    """до 31.12.2026 верное открытие за краем размаха выбрасывалось. Вернуть их в записанный день из вечернего снимка: у бирж, кроме NASDAQ, открытие вечером то же; у NASDAQ — из того снимка, что дал открытия дня: там на месте выброшенного стоит первая сделка, её и заменяем. Разрыв больше 12 % не трогаем: его выбросил check_open"""
+    """до 31.12.2026 верное открытие за краем размаха выбрасывалось. Вернуть их в записанный день из вечернего снимка: у бирж, кроме NASDAQ, открытие вечером то же; у NASDAQ — из того снимка, что дал открытия дня: там на месте выброшенного стоит первая сделка, её и заменяем. Разрыв больше 12 % у прочих бирж не трогаем: его выбросил check_open"""
     p = STORE / f'live/{day}.npz'; f = feed.latest('close', day)
     if not p.exists() or not f:
         return None
@@ -222,7 +224,7 @@ def edge(day):
             t = symbol(A[g]['t'][i]); nq = Q.get(t, {}).get('exchange') in NQ; q = (N if nq else Q).get(t) or {}; o = q.get('regularMarketOpen')
             if not o or np.isfinite(O[i]) and not (nq and (o < L[i] * .999 or o > H[i] * 1.001)):      # записанное меняем только там, где верное было отвергнуто
                 continue
-            if day_of(q.get('regularMarketTime') or 0) == day and L[i] * (1 - co.EDGE) <= o <= H[i] * (1 + co.EDGE) and (np.isfinite(O[i]) or abs(o / P[i] - 1) <= .12):
+            if day_of(q.get('regularMarketTime') or 0) == day and L[i] * (1 - co.EDGE) <= o <= H[i] * (1 + co.EDGE) and (nq or np.isfinite(O[i]) or abs(o / P[i] - 1) <= .12):
                 O[i], H[i], L[i] = o, max(H[i], o), min(L[i], o); n += 1
     if n:
         amend(day, lambda X: X.update({f'{g}_{k}': Z[f'{g}_{k}'] for g in GR for k in 'OHL'}))

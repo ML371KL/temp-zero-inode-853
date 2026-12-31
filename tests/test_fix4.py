@@ -175,6 +175,21 @@ class Fix4(unittest.TestCase):
             f = SNAP / f'{LAST}-{name}.jsonl.gz'; f.write_bytes(gzip.compress('\n'.join(map(json.dumps, Q)).encode())); self.addCleanup(f.unlink)
         self.assertEqual(ingest.edge(LAST), 1); Z = np.load(self.p); np.testing.assert_allclose([Z['stk_O'][J[0]], Z['stk_H'][J[0]]], [self.X['stk_H'][J[0]] * 1.02] * 2, rtol=1e-6); self.assertEqual(Z['stk_O'][J[1]], self.X['stk_O'][J[1]])
 
+    def test_exchange_open_is_not_the_first_trade(self):
+        """разрыв больше 12 %, первая минута на 3 % в стороне: у NASDAQ открытие из годного снимка остаётся, на неподтверждённом дне и у прочих бирж — выбрасывается; выброшенное раньше у NASDAQ возвращает edge"""
+        import gzip
+        nq, ny = (next(t for t in self.big if (self.ex[self.t.index(t)] == 'NASDAQ') == k) for k in (True, False)); J = [self.t.index(t) for t in (nq, ny)]; old = load(STATE / 'opens.json', {}); self.addCleanup(lambda: dump(STATE / 'opens.json', old)); X = copy.deepcopy(self.X); A = load(STORE / 'assets.json')
+        for j in J:
+            X['stk_P'][j] = X['stk_O'][j] / 1.3; X['stk_V'][j] = 1e7
+        class Y:
+            def chart(s, t, **k): i = J[(nq, ny).index(t)] if t in (nq, ny) else self.t.index(t); return {}, [(int(dt.datetime.combine(LAST, dt.time(9, 30), NY).timestamp()), float(X['stk_O'][i]) * 1.03, 0, 0, 0, 1, 0)], {}, {}
+        for how, want in (('снимок 16:16', [ny]), ('ряды Yahoo', sorted([nq, ny]))):
+            np.savez(self.p, **X); dump(STATE / 'opens.json', {str(LAST): how}); bad = [t for t in ingest.check_open(LAST, X, A, Y()) if t in (nq, ny)]; self.assertEqual(sorted(bad), sorted(want))
+        dump(STATE / 'opens.json', {str(LAST): 'снимок 16:16'}); SNAP.mkdir(exist_ok=True); R = [dict(q) for q in self.R]
+        for name in ('1830-close', '1616-open'):
+            f = SNAP / f'{LAST}-{name}.jsonl.gz'; f.write_bytes(gzip.compress('\n'.join(map(json.dumps, R)).encode())); self.addCleanup(f.unlink)
+        ingest.edge(LAST); O = np.load(self.p)['stk_O'][J]; self.assertAlmostEqual(float(O[0]), float(X['stk_O'][J[0]]), 3); self.assertTrue(np.isnan(O[1]))
+
     def test_redo_by_list(self):
         """redo.json: открытия дня возвращаются, наблюдения с него пишутся заново, прежние — в redo/, список стирается; подтверждения открытий остаются"""
         import run
