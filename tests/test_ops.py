@@ -103,7 +103,7 @@ class Day(unittest.TestCase):
             ingest.STORE = old; WARN.clear()
 
     def test_dates(self):
-        t = lambda *a: dt.datetime(*a, tzinfo=NY).timestamp(); self.assertEqual(str(ingest.nav_day(t(2026, 12, 22, 8, 8))), '2026-12-21'); self.assertEqual(str(ingest.nav_day(t(2026, 12, 21, 18, 30))), '2026-12-21'); self.assertEqual(str(ingest.nav_day(t(2026, 12, 28, 8, 8))), '2026-12-24')
+        t = lambda *a: dt.datetime(*a, tzinfo=NY).timestamp(); self.assertEqual(str(ingest.nav_day(t(2026, 12, 22, 8, 8))), '2026-12-21'); self.assertIsNone(ingest.nav_day(t(2026, 12, 21, 18, 30))); self.assertEqual(str(ingest.nav_day(t(2026, 12, 21, 18, 49))), '2026-12-21'); self.assertEqual(str(ingest.nav_day(t(2026, 12, 25, 18, 9))), '2026-12-24'); self.assertEqual(str(ingest.nav_day(t(2026, 12, 28, 8, 8))), '2026-12-24')
         self.assertEqual([(str(a), b) for a, b in (inputs.reaction(t(2026, 12, 21, 16, 5)), inputs.reaction(t(2026, 12, 21, 8, 30)), inputs.reaction(t(2026, 12, 24, 16, 5)))], [('2026-12-22', 1), ('2026-12-21', 0), ('2026-12-28', 1)])
 
     def test_dividend_and_split(self):

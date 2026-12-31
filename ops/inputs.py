@@ -236,14 +236,24 @@ def ins_rows(feed, taken, prev, days, assets, bad=()):
     return o
 
 
+def sec_shut(day):
+    """биржа работает, а SEC закрыта и подач не публикует: день Колумба, День ветеранов и дни из ops/sec_closed.json (их объявляют отдельно)"""
+    d = dt.date.fromisoformat(str(day)); v = dt.date(d.year, 11, 11); v += dt.timedelta({5: -1, 6: 1}.get(v.weekday(), 0)); o = dt.date(d.year, 10, 1)
+    return d in (v, o + dt.timedelta((0 - o.weekday()) % 7 + 7)) or str(d) in load(CODE / 'ops/sec_closed.json', [])
+
+
 def insiders(day):
-    """подачи торгового дня day: в таблицу — один раз, когда лента 840 уже собрана после этого дня. Возвращает, есть ли день"""
+    """подачи торгового дня day: в таблицу — один раз, когда лента 840 уже собрана после этого дня. Возвращает, есть ли день.
+    В закрытый день SEC подач нет: от ленты ждём последний рабочий день SEC перед ним, а сам день — пустой"""
     from store import Store
     have = rows('ins.csv', '2024'); last = have[-1]['date']
     if last >= str(day):
         return True
     q = json.loads(get(SITE840 + 'feed.json', 90)); m = json.loads(get(SITE840 + 'morning.json'))
-    if max((x['fdate'] for x in q), default='') < str(day) or m['coverage'].get('status') != 'complete' or m['pricesAsOf'] < str(day) and m['listFor'] < str(day):
+    want = dt.date.fromisoformat(str(day))
+    while sec_shut(want):
+        want = cal.shift(want, -1)
+    if max((x['fdate'] for x in q), default='') < str(want) or m['coverage'].get('status') != 'complete' or m['pricesAsOf'] < str(day) and m['listFor'] < str(day):
         log(f'лента 840 ещё не дошла до {day}'); return False
     D = np.array(cal.days(dt.date(2024, 1, 2), dt.date.fromisoformat(str(day))), 'datetime64[D]'); al = {symbol(v): k for k, v in load(STATE / 'alias.json', {}).items()}
     for x in q:
@@ -256,14 +266,14 @@ def insiders(day):
 # ---------- выплаты и отчёты: из ежедневных снимков
 def divs(R, day):
     """крупные выплаты с экс-датой day: доля вчерашней цены. Объявленные вперёд — в divs_next.json, это список дневника.
-    В событиях Yahoo есть не все выплаты, а вчерашнее закрытие он уменьшает на каждую: разница с нашим закрытием от 2 до 15 % без события — тоже выплата"""
+    В событиях Yahoo есть не все выплаты, а вчерашнее закрытие он уменьшает на каждую: разница с нашим закрытием от 2 до 15 % без события — тоже выплата, если оборот вчера был от ingest.LIQUID: у мелких бумаг расходится само закрытие"""
     import collect as co, ingest
-    A = {symbol(t): t for t in load(STORE / 'assets.json')['stk']['t']}; new, quiet = [], []; pc, last = ingest.prev_close(dt.date.fromisoformat(str(day))); own = (STORE / f'live/{last}.npz').exists() and str(cal.nxt(last)) == str(day); C = dict(zip(A.values(), pc['stk'])) if own else {}
+    A = {symbol(t): t for t in load(STORE / 'assets.json')['stk']['t']}; new, quiet = [], []; pc, last = ingest.prev_close(dt.date.fromisoformat(str(day))); own = (STORE / f'live/{last}.npz').exists() and str(cal.nxt(last)) == str(day); liq = ingest.liquid(last) if own else set(); C = dict(zip(A.values(), pc['stk'])) if own else {}
     for q in R:
         if q.get('quoteType') != 'EQUITY' or q['symbol'] not in A or not q.get('regularMarketPreviousClose'):
             continue
         p = q['regularMarketPreviousClose']; d, sp = co.actions(q, dt.date.fromisoformat(str(day))); f = d / (p + d); c = C.get(A[q['symbol']], np.nan)
-        if not d and sp == 1 and p > 1 and np.isfinite(c) and .02 < 1 - p / c < .15 and q.get('regularMarketTime') and str(day_of(q['regularMarketTime'])) == str(day):
+        if not d and sp == 1 and p > 1 and A[q['symbol']] in liq and np.isfinite(c) and .02 < 1 - p / c < .15 and q.get('regularMarketTime') and str(day_of(q['regularMarketTime'])) == str(day):
             f = 1 - p / float(c); quiet.append(A[q['symbol']])
         if f > .02:
             new.append(dict(ticker=A[q['symbol']], date=str(day), frac=round(f, 5)))

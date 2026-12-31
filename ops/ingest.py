@@ -11,9 +11,26 @@ from yahoo import YahooError, symbol
 GR = ('stk', 'fnd', 'prf')
 
 
+LIQUID = 3e5                                     # оборот прошлого дня, $: у бумаг мельче Yahoo вечером часто показывает не официальное закрытие (29.12.2026 — 104 из 119 расхождений у таких), правила их не берут
+
+
+def liquid(day):
+    """акции, у которых в день day был оборот от LIQUID"""
+    S = Store(STORE, str(day), str(day), groups=('stk',), fields={'stk': ('C', 'V')}, trim=False)
+    if not S.T:
+        return set()
+    G = S.g['stk']
+    with np.errstate(all='ignore'):
+        return {t for t, k in zip(G.t, G.C[-1].astype(float) * G.V[-1] >= LIQUID) if k}
+
+
 def nav_day(ts):
-    """к какому торговому дню относится стоимость активов: вечерняя — к сегодняшнему, утренняя (до 15:00) — к вчерашнему"""
-    z = dt.datetime.fromtimestamp(ts, NY); d = z.date(); return cal.shift(d, -1) if z.hour < 15 or not cal.is_open(d) else d
+    """к какому торговому дню относится стоимость активов: вечерняя — к сегодняшнему, утренняя (до 15:00) — к вчерашнему.
+    С 15:00 до 18:45 — ни к какому: у части фондов под сегодняшней отметкой ещё вчерашнее число (24.12.2026, отметка 18:09, — у 62 из 284); с отметкой 18:49 и позже верны все"""
+    z = dt.datetime.fromtimestamp(ts, NY); d = z.date()
+    if cal.is_open(d) and (15, 0) <= (z.hour, z.minute) < (18, 45):
+        return None
+    return cal.shift(d, -1) if z.hour < 15 or not cal.is_open(d) else d
 
 
 def prev_close(day):
@@ -35,13 +52,13 @@ def day_file(R, day, client=None):
     if day_of(w.get('regularMarketTime') or 0) != day:
         raise Alarm(daily(f'день {day} не записан: котировки не за него, последняя сделка IWM — {day_of(w.get("regularMarketTime") or 0)}'))
     pc, last = prev_close(day); gap = cal.days(last + cal.D1, day - cal.D1)
-    A = load(STORE / 'assets.json'); X, W = co.day(R, A, day, pc); X['fnd_N'][:] = np.nan; far = [] if gap else differ(R, A, pc, day); n = int(np.isfinite(X['stk_C']).sum())
+    A = load(STORE / 'assets.json'); X, W = co.day(R, A, day, pc); X['fnd_N'][:] = np.nan; liq = liquid(last); far = [] if gap else differ(R, A, pc, day, liq); n = int(np.isfinite(X['stk_C']).sum())
     STORE.joinpath('live').mkdir(exist_ok=True)
     try:
         co.write(STORE, str(day), X, A, pc)
     except ValueError as e:
         raise Alarm(daily(str(e))) from e
-    log(f'день {day} записан: акций {n}, вчерашнее закрытие разошлось у {len(far)} {far[:8]}'); fill_nav(R); gone(R, A, pc, X, day)
+    log(f'день {day} записан: акций {n}, вчерашнее закрытие разошлось у {len(far)} из {len(liq)} бумаг с оборотом {far[:8]}'); fill_nav(R); gone(R, A, pc, X, day)
     if gap:
         warn(f'перед {day} пропущено дней: {len(gap)} ({", ".join(map(str, gap[:5]))}), наблюдения после ждут, пока их не соберут')
     if client:
@@ -50,8 +67,8 @@ def day_file(R, day, client=None):
         except Exception as e:
             log(f'открытия {day}: {e!r}'[:200])
         check_open(day, dict(np.load(p)), A, client)
-    if len(far) > .01 * n and (STORE / f'live/{last}.npz').exists():        # первый день после истории: у истории другой источник закрытий и цены до осенних сплитов, расхождения ожидаемы
-        warn(f'вчерашнее закрытие разошлось у {len(far)} бумаг из {n}')
+    if len(far) > .01 * max(len(liq), 1000) and (STORE / f'live/{last}.npz').exists():        # первый день после истории: у истории другой источник закрытий и цены до осенних сплитов, расхождения ожидаемы
+        warn(f'вчерашнее закрытие разошлось у {len(far)} бумаг из {len(liq)}')
     return True
 
 
@@ -73,11 +90,11 @@ def late_file(R, day):
     p.parent.mkdir(exist_ok=True); t = STATE / f'late-{day}.npz'; np.savez_compressed(t, **X); os.replace(t, p); log(f'снимок до закрытия за {day}: акций {n} из {m}'); return True
 
 
-def differ(R, A, pc, day):
-    """у каких акций вчерашнее закрытие по Yahoo не наше: выплату и сплит (отношение больше полутора раз) за расхождение не считаем"""
+def differ(R, A, pc, day, only=None):
+    """у каких акций вчерашнее закрытие по Yahoo не наше: выплату и сплит (отношение больше полутора раз) за расхождение не считаем. only — смотреть только эти бумаги (liquid)"""
     Q = {q['symbol']: q for q in R}; o = []
     for t, c in zip(A['stk']['t'], pc['stk']):
-        q = Q.get(symbol(t)) if np.isfinite(c) else None; p = q and q.get('regularMarketPreviousClose')
+        q = Q.get(symbol(t)) if np.isfinite(c) and (only is None or t in only) else None; p = q and q.get('regularMarketPreviousClose')
         if p and q.get('regularMarketTime') and day_of(q['regularMarketTime']) == day:
             dv, sp = co.actions(q, day); r = (c / sp - dv) / p
             if abs(r - 1) > .002 and 1 / 1.5 < r < 1.5:
@@ -179,7 +196,9 @@ def fill_nav(R):
     for q in R:
         i = ix.get(q['symbol'])
         if i is not None and A['kind'][i] == 'cef' and q.get('regularMarketPrice') and q.get('regularMarketTime') and (now().timestamp() - q['regularMarketTime']) < 5 * 86400:
-            D.setdefault(nav_day(q['regularMarketTime']), []).append((i, q['regularMarketPrice']))
+            d = nav_day(q['regularMarketTime'])
+            if d:
+                D.setdefault(d, []).append((i, q['regularMarketPrice']))
     for d, v in sorted(D.items()):
         p = STORE / f'live/{d}.npz'
         if not p.exists():
@@ -258,26 +277,28 @@ def verify(R, day):
         raise Alarm(f'сверка закрытий {day}: сверено {n}, разошлись {b}')
 
 
-NEAR = .93                                       # у такой доли бумаг открытие файла дня обязано быть ближе 0,2 % к ряду: у верного снимка таких 97 %, у подменённого — 89 %
+NEAR = .91                                       # у такой доли бумаг NASDAQ открытие файла дня обязано быть ближе 0,2 % к ряду: у верного снимка таких 95–98 % (24, 28 и 29.12.2026, по 115–130 бумаг), у подменённого — около 86 %. Прочие биржи совпадают всегда и только прячут беду
 
 
 def etalon(y, day, k=250):
     """сверка файла дня с рядами Yahoo по одной бумаге. Делается через утро: вечером ряд и котировка — один и тот же ответ, а назавтра до полудня места этого дня в рядах ещё пусты.
-    Тревога — закрытие ближе 0,2 % меньше чем у 95 % бумаг или открытие — меньше чем у NEAR. Точнее 0,2 % закрытия не мерить: у мелких бумаг котировка и ряд Yahoo дают чуть разные закрытия, до 0,01 % сходятся лишь 94 % (22 и 23.12.2026, 419 бумаг), ближе 0,2 % — 99 %. Что делать — run.redo и ops/README.md"""
-    S = Store(STORE, str(day), str(day), fields={g: ('O', 'C') for g in GR}, trim=False); G = S.g['stk']; u = np.flatnonzero(np.isfinite(G.C[-1])); rg = np.random.default_rng(int(str(day).replace('-', ''))); o = []
-    for i in rg.choice(u, min(k, len(u)), replace=False):
+    Берутся бумаги с оборотом от LIQUID; бумага со сплитом после этого дня пропускается: ряд уже пересчитан.
+    Тревога — закрытие ближе 0,2 % меньше чем у 95 % бумаг или до 0,01 % меньше чем у 85 % (снято до конца аукциона: 23.12.2026 в 16:05 — 93 и 63 %) или открытие NASDAQ — меньше чем у NEAR. Точнее 0,2 % закрытия не мерить: у мелких бумаг котировка и ряд Yahoo дают чуть разные закрытия, до 0,01 % сходятся лишь 94 % (22 и 23.12.2026, 419 бумаг), ближе 0,2 % — 99 %. Что делать — run.redo и ops/README.md"""
+    S = Store(STORE, str(day), str(day), fields={g: ('O', 'C') for g in GR}, trim=False); G = S.g['stk']; liq = liquid(day); u = np.flatnonzero([bool(np.isfinite(c)) and t in liq for t, c in zip(G.t, G.C[-1])]); rg = np.random.default_rng(int(str(day).replace('-', ''))); o = []; nq = {}
+    far = np.array([G.A['ex'][i] == 'NASDAQ' for i in u]); a = rg.permutation(u[far])[:round(k * .7)]; pick = [*a, *rg.permutation(u[~far])[:k - len(a)]]      # открытия расходятся только у NASDAQ: таких бумаг — семь из десяти
+    for i in pick:
         try:
-            _, b, _, _ = y.chart(ask(G.t[i]), rng='5d')
+            _, b, _, sp = y.chart(ask(G.t[i]), rng='5d')
         except Shut:
             break
         except (YahooError, KeyError, IndexError, TypeError):
             continue
         q = next((x for x in b if day_of(x[0]) == day), None)
-        if q and q[4]:
-            o.append((G.t[i], round((float(G.C[-1, i]) / q[4] - 1) * 1e4, 1), round((float(G.O[-1, i]) / q[1] - 1) * 1e4, 1) if q[1] and np.isfinite(G.O[-1, i]) else None))
+        if q and q[4] and not any(d > day for d in sp or ()):
+            nq[G.t[i]] = G.A['ex'][i] == 'NASDAQ'; o.append((G.t[i], round((float(G.C[-1, i]) / q[4] - 1) * 1e4, 1), round((float(G.O[-1, i]) / q[1] - 1) * 1e4, 1) if q[1] and np.isfinite(G.O[-1, i]) else None))
     if len(o) < 40:
         raise Alarm(f'сверка файла дня с рядами не состоялась: ответили {len(o)} бумаг из {k}')
-    ok = lambda j, d=1: round(float(np.mean([abs(x[j]) <= d for x in o if x[j] is not None])), 4); p = STATE / 'etalon.json'; z = load(p, {}); w = dt.datetime.fromtimestamp((STORE / f'live/{day}.npz').stat().st_mtime, NY)
+    ok = lambda j, d=1: round(float(np.mean([abs(x[j]) <= d for x in o if x[j] is not None and (j == 1 or nq[x[0]])] or [1.])), 4); p = STATE / 'etalon.json'; z = load(p, {}); w = dt.datetime.fromtimestamp((STORE / f'live/{day}.npz').stat().st_mtime, NY)
     z[str(day)] = dict(written=f'{w:%Y-%m-%d %H:%M}', n=len(o), close1=ok(1), close20=ok(1, 20), open1=ok(2), open20=ok(2, 20), opens=sure().get(str(day)), worst=sorted(o, key=lambda x: -max(abs(x[1]), abs(x[2] or 0)))[:5]); dump(p, dict(sorted(z.items())[-250:])); log('сверка с рядами по одной бумаге:', z[str(day)])
-    if ok(1, 20) < .95 or ok(2, 20) < NEAR:
-        raise Alarm(f'файл дня {day} разошёлся с рядами: ближе 0,2 % закрытий {ok(1, 20):.0%}, открытий {ok(2, 20):.0%}')
+    if ok(1, 20) < .95 or ok(1) < .85 or ok(2, 20) < NEAR:
+        raise Alarm(f'файл дня {day} разошёлся с рядами: ближе 0,2 % закрытий {ok(1, 20):.0%} (до 0,01 % — {ok(1):.0%}), открытий NASDAQ {ok(2, 20):.0%}')
