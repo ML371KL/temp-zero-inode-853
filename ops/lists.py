@@ -45,8 +45,8 @@ def close_row(q, day):
     c, t, p = q.get('regularMarketPrice'), q.get('regularMarketTime'), q.get('regularMarketPreviousClose')
     if not c or not t or not p or day_of(t) != day:
         return None
-    o, h, l = q.get('regularMarketOpen'), q.get('regularMarketDayHigh') or c, q.get('regularMarketDayLow') or c
-    return (o if o and l * .999 <= o <= h * 1.001 else np.nan), h, l, c, q.get('regularMarketVolume') or 0, p
+    o, h, l = co.span(q.get('regularMarketOpen'), q.get('regularMarketDayHigh') or c, q.get('regularMarketDayLow') or c, c)
+    return (np.nan if o is None else o), h, l, c, q.get('regularMarketVolume') or 0, p
 
 
 def shadow(day, R=None, row=None, ahead=11):

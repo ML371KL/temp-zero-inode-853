@@ -30,7 +30,7 @@ def row(day, bars, divs, sp):
     if not i:                                      # в этот день не торговалась или ряд с него начинается
         return None
     _, o, h, l, c, v = bars[i][:6]; k = float(np.prod([x for d, x in sp.items() if d > day] or [1.])); dv = sum(x for d, x in divs.items() if d == day); f = lambda x: None if x is None else round(x * k, 6)
-    return [f(o) if o and h and l and l * .999 <= o <= h * 1.001 else None, f(h or c), f(l or c), f(c), round((v or 0) / k), f(bars[i - 1][4] - dv), f(dv)]
+    o, h, l = co.span(o, h, l, c); return [f(o), f(h), f(l), f(c), round((v or 0) / k), f(bars[i - 1][4] - dv), f(dv)]
 
 
 def todo(day):

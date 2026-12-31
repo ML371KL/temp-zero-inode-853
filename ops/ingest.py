@@ -161,14 +161,31 @@ def final_open(R, day, how='снимок'):
         O, H, L, P = [Z[f'{g}_{f}'] for f in 'OHLP']
         for i, t in enumerate(A[g]['t'][:len(O)]):
             q = Q.get(symbol(t)); o = q and q.get('regularMarketOpen')
-            if not o or not np.isfinite(H[i]) or day_of(q.get('regularMarketTime') or 0) != day or not L[i] * .999 <= o <= H[i] * 1.001 or np.float32(o) == O[i] or not np.isfinite(O[i]) and abs(o / P[i] - 1) > .12:
+            if not o or not np.isfinite(H[i]) or day_of(q.get('regularMarketTime') or 0) != day or not L[i] * (1 - co.EDGE) <= o <= H[i] * (1 + co.EDGE) or np.float32(o) == O[i] or not np.isfinite(O[i]) and abs(o / P[i] - 1) > .12:
                 continue
-            d = abs(o / O[i] - 1) if np.isfinite(O[i]) else 1.; O[i] = o; n += 1; big += d > .002
+            d = abs(o / O[i] - 1) if np.isfinite(O[i]) else 1.; O[i], H[i], L[i] = o, max(H[i], o), min(L[i], o); n += 1; big += d > .002
             if d > .002 and g == 'stk':
                 w.append(t)
     if n:
-        amend(day, lambda X: X.update({f'{g}_O': Z[f'{g}_O'] for g in GR}))
+        amend(day, lambda X: X.update({f'{g}_{f}': Z[f'{g}_{f}'] for g in GR for f in 'OHL'}))
     log(f'открытия {day}, {how}: поправлено {n}, из них больше чем на 0,2 % — {big} {w[:8]}'); sure(day, how); return ''
+
+
+def edge(day):
+    """до 31.12.2026 верное открытие за краем размаха выбрасывалось. Вернуть их в записанный день из вечернего снимка: у бирж, кроме NASDAQ, открытие вечером то же; у NASDAQ — из того снимка, что дал открытия дня. Разрыв больше 12 % не трогаем: его выбросил check_open"""
+    p = STORE / f'live/{day}.npz'; f = feed.latest('close', day)
+    if not p.exists() or not f:
+        return None
+    Q = {q['symbol']: q for q in feed.read(f)}; how = sure().get(str(day), ''); s = SNAP / f'{day}-{how[-5:].replace(":", "")}-open.jsonl.gz'; N = {q['symbol']: q for q in feed.read(s)} if s.exists() else {}; A = load(STORE / 'assets.json'); Z = dict(np.load(p)); n = 0
+    for g in GR:
+        O, H, L, P = [Z[f'{g}_{k}'] for k in 'OHLP']
+        for i in np.flatnonzero(~np.isfinite(O) & np.isfinite(H)):
+            t = symbol(A[g]['t'][i]); q = (N if Q.get(t, {}).get('exchange') in NQ else Q).get(t) or {}; o = q.get('regularMarketOpen')
+            if o and day_of(q.get('regularMarketTime') or 0) == day and L[i] * (1 - co.EDGE) <= o <= H[i] * (1 + co.EDGE) and abs(o / P[i] - 1) <= .12:
+                O[i], H[i], L[i] = o, max(H[i], o), min(L[i], o); n += 1
+    if n:
+        amend(day, lambda X: X.update({f'{g}_{k}': Z[f'{g}_{k}'] for g in GR for k in 'OHL'}))
+    log(f'открытия за краем размаха {day}: возвращено {n}'); return n
 
 
 def opens(day, R=None):

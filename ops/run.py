@@ -275,15 +275,19 @@ def mend(minutes=25):
 
 def redo():
     """после тревоги «файл дня разошёлся с рядами»: снимок открытий оказался не окончательным, а наблюдения по нему уже записаны. Открытия таких дней снова не подтверждены и берутся из рядов, наблюдения с первого из них пишутся заново; прежние — в redo/.
-    Итоги сделок в дневнике остаются как были: он не правится"""
+    Итоги сделок в дневнике остаются как были: он не правится.
+    Дни из STATE/redo.json — в них сперва вернуть открытия за краем размаха (ingest.edge); открытия этих дней подтверждены и остаются"""
     bad = [d for d, z in load(STATE / 'etalon.json', {}).items() if z.get('open20', 1) < ingest.NEAR and not sure().get(d, 'ряды').startswith('ряды')]
-    if not bad:
+    edge = [d for d in load(STATE / 'redo.json', []) if filed(dt.date.fromisoformat(d))]
+    if not bad and not edge:
         return idle('дней, чьи открытия разошлись с рядами, нет')
-    to = STATE / f'redo/{now():%Y%m%d-%H%M%S}'; shutil.copytree(OUT / 'obs', to / 'obs'); shutil.copy(STATE / 'opens.json', to)
+    to = STATE / f'redo/{now():%Y%m%d-%H%M%S}'; shutil.copytree(OUT / 'obs', to / 'obs'); shutil.copy(STATE / 'opens.json', to); first = min(bad + edge)
+    for d in edge:
+        shutil.copy(STORE / f'live/{d}.npz', to); ingest.edge(dt.date.fromisoformat(d))
     for f in (OUT / 'obs').glob('*.csv'):
         if not f.name.endswith('.money.csv'):    # деньги дня уточняются дописыванием, их резать не надо
-            h, *R = f.read_text().splitlines(True); write(f, h + ''.join(x for x in R if x[:10] < min(bad)))
-    dump(STATE / 'opens.json', {d: how for d, how in sure().items() if d not in bad}); log(f'открытия {", ".join(bad)} берутся заново, наблюдения с {min(bad)} пишутся заново; прежние — {to}'); mend(); soft('расчёт', calc); finish()
+            h, *R = f.read_text().splitlines(True); write(f, h + ''.join(x for x in R if x[:10] < first))
+    dump(STATE / 'opens.json', {d: how for d, how in sure().items() if d not in bad}); log(f'открытия {", ".join(bad) or "—"} берутся заново, наблюдения с {first} пишутся заново; прежние — {to}'); mend(); soft('расчёт', calc); (STATE / 'redo.json').unlink(missing_ok=True); finish()
 
 
 def lost():

@@ -66,5 +66,42 @@ class Fix4(unittest.TestCase):
             ingest.etalon(Y(False), LAST)
 
 
+    def test_open_beyond_the_range(self):
+        """размах Yahoo не включает аукцион открытия NYSE: открытие за краем до 3 % остаётся, размах расширяется; дальше — ошибка источника"""
+        self.assertEqual(co.span(10.2, 10., 9., 9.5), (10.2, 10.2, 9.)); self.assertEqual(co.span(8.8, 10., 9., 9.5), (8.8, 10., 8.8)); self.assertEqual(co.span(9.5, 10., 9., 9.5), (9.5, 10., 9.)); self.assertEqual(co.span(10.4, 10., 9., 9.5), (None, 10., 9.)); self.assertEqual(co.span(None, 10., 9., 9.5), (None, 10., 9.)); self.assertEqual(co.span(9.5, None, None, 9.4), (None, 9.4, 9.4))
+        A = load(STORE / 'assets.json'); q = next(dict(q) for q in self.R if q['symbol'] == self.big[0]); i = self.t.index(q['symbol']); h = q['regularMarketDayHigh']; q['regularMarketOpen'] = h * 1.01
+        X, _ = co.day([q], A, LAST); np.testing.assert_allclose([X['stk_O'][i], X['stk_H'][i], X['stk_L'][i]], [h * 1.01, h * 1.01, q['regularMarketDayLow']], rtol=1e-6)
+        o, hi, lo, c, v, p = lists.close_row(q, LAST); self.assertEqual((o, hi), (h * 1.01, h * 1.01)); q['regularMarketOpen'] = h * 1.05; self.assertTrue(np.isnan(lists.close_row(q, LAST)[0]))
+        import rebuild
+        at = lambda d: int(dt.datetime.combine(d, dt.time(9, 30), NY).timestamp()); r = rebuild.row(LAST, [(at(DAY), 9., 10., 9., 9.5, 1, 9.5), (at(LAST), 10.2, 10., 9., 9.5, 1, 9.5)], {}, {}); self.assertEqual(r[:4], [10.2, 10.2, 9., 9.5])
+
+    def test_edge_restores_a_written_day(self):
+        """записанный день: у бирж, кроме NASDAQ, верное открытие берётся из вечернего снимка; разрыв больше 12 % (его выбросил check_open) и NASDAQ без своего снимка остаются пустыми; чужие столбцы и прежние открытия целы"""
+        import gzip
+        ny = [t for t in self.big if self.ex[self.t.index(t)] != 'NASDAQ'][:3]; nq = next(t for t in self.big if self.ex[self.t.index(t)] == 'NASDAQ'); X = copy.deepcopy(self.X); J = {t: self.t.index(t) for t in [*ny, nq]}
+        for j in J.values():
+            X['stk_O'][j] = np.nan
+        X['stk_P'][J[ny[2]]] = X['stk_H'][J[ny[2]]] / 1.3; np.savez(self.p, **X); R = [dict(q) for q in self.R]
+        for q in R:
+            if q['symbol'] in J:
+                q['regularMarketOpen'] = q['regularMarketDayHigh'] * 1.01
+        SNAP.mkdir(exist_ok=True); f = SNAP / f'{LAST}-1830-close.jsonl.gz'; f.write_bytes(gzip.compress('\n'.join(map(json.dumps, R)).encode())); self.addCleanup(f.unlink)
+        self.assertEqual(ingest.edge(LAST), 2); Z = np.load(self.p); hi = {q['symbol']: q.get('regularMarketOpen') for q in R}
+        for t in ny[:2]:
+            np.testing.assert_allclose([Z['stk_O'][J[t]], Z['stk_H'][J[t]]], [hi[t], hi[t]], rtol=1e-6)
+        self.assertTrue(np.isnan(Z['stk_O'][[J[ny[2]], J[nq]]]).all()); same = np.ones(len(X['stk_O']), bool); same[[J[t] for t in ny[:2]]] = False
+        for k in X:
+            np.testing.assert_array_equal(Z[k][same] if k in ('stk_O', 'stk_H') else Z[k], X[k][same] if k in ('stk_O', 'stk_H') else X[k], err_msg=k)
+        self.assertEqual(ingest.edge(LAST), 0); self.assertIsNone(ingest.edge(DAY))
+
+    def test_redo_by_list(self):
+        """redo.json: открытия дня возвращаются, наблюдения с него пишутся заново, прежние — в redo/, список стирается; подтверждения открытий остаются"""
+        import run
+        old = run.mend, run.calc, run.finish, ingest.edge, load(STATE / 'opens.json', {}); self.addCleanup(lambda: (setattr(run, 'mend', old[0]), setattr(run, 'calc', old[1]), setattr(run, 'finish', old[2]), setattr(ingest, 'edge', old[3]), dump(STATE / 'opens.json', old[4]), shutil.rmtree(STATE / 'redo', ignore_errors=True)))
+        did = []; run.mend = lambda: did.append('mend'); run.calc = lambda: did.append('calc'); run.finish = lambda: did.append('finish'); ingest.edge = lambda d: did.append(str(d)); dump(STATE / 'opens.json', {str(LAST): 'снимок 16:16'}); dump(STATE / 'redo.json', [str(LAST), '2026-12-19']); f = OUT / 'obs/adr.csv'; keep = f.read_bytes(); self.addCleanup(f.write_bytes, keep); n = [x for x in keep.decode().splitlines()[1:]]
+        run.redo(); self.assertEqual(did, [str(LAST), 'mend', 'calc', 'finish']); self.assertEqual(f.read_text().splitlines()[1:], [x for x in n if x[:10] < str(LAST)]); self.assertFalse((STATE / 'redo.json').exists()); self.assertEqual(load(STATE / 'opens.json'), {str(LAST): 'снимок 16:16'}); self.assertEqual(next((STATE / 'redo').glob('*/obs/adr.csv')).read_bytes(), keep); self.assertTrue(list((STATE / 'redo').glob(f'*/{LAST}.npz')))
+        did.clear(); run.redo(); self.assertEqual(did, [])
+
+
 if __name__ == '__main__':
     unittest.main()
