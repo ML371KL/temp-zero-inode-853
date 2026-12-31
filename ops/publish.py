@@ -12,7 +12,7 @@ MONTH = 'января февраля марта апреля мая июня и�
 
 
 def git(*a, cwd=None, check=True):
-    r = subprocess.run(['git', '-c', 'gc.autoDetach=false', '-c', 'user.name=strategy853', '-c', 'user.email=strategy853@tzi-853.invalid', *a], cwd=cwd, capture_output=True, text=True)
+    r = subprocess.run(['git', '-c', 'gc.autoDetach=false', '-c', 'user.name=strategy853', '-c', 'user.email=strategy853@tzi-853.invalid', *a], cwd=cwd, capture_output=True, text=True, timeout=120)      # зависшая связь с GitHub держала бы замок прогонов, и opens пропустил бы пик открытий
     if check and r.returncode:
         raise RuntimeError(f"git {a[0]}: {(r.stderr or r.stdout).strip()[-300:]}")
     return r.stdout.strip()
@@ -37,6 +37,8 @@ def push(branch, fill, message):
             git('commit', '-q', '-m', message, cwd=p); git('push', '-q', 'origin', f'HEAD:{branch}', cwd=p); return True
         except Broken:                             # данные не сошлись — повторять нечего
             raise
+        except subprocess.TimeoutExpired:          # прерванный git оставляет замок в своей папке: следующий прогон начнёт с чистого клона
+            shutil.rmtree(STATE / f'pub-{branch}', ignore_errors=True); raise
         except RuntimeError as e:
             log(f'публикация {branch}, попытка {n + 1}: {e}')
             if n == 2:

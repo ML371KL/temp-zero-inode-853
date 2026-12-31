@@ -119,7 +119,9 @@ def settle(R, A, pc, day, y, limit=60):
         elif not d and dd and .85 < p / own < .998:      # и когда выплата объявлена, но другой суммой: у CM 29.12.2026 — в канадских долларах
             paid[t] = round(1 - p / own, 5)
         else:
-            P[T.index(t)] = own - dv
+            P[T.index(t)] = own - (d or dv)
+            if d:                                  # выплата в ряде есть, а вчерашнюю цену Yahoo на неё не уменьшил
+                paid[t] = round(d / own, 5)
     if P:
         amend(day, lambda X: X['stk_P'].__setitem__(list(P), list(P.values())))
     z = load(STATE / 'quiet.json', {}); z[str(day)] = paid; dump(STATE / 'quiet.json', dict(sorted(z.items())[-20:]))

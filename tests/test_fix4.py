@@ -34,7 +34,7 @@ class Fix4(unittest.TestCase):
 
     def test_settle(self):
         """вчерашнее закрытие Yahoo не наше: выплату подтверждает ряд — остаётся его цена, и выплата идёт в divs.csv; не подтверждает — берётся своё закрытие, с объявленной выплатой; ряд молчит — всё как было; мелкая бумага не спрашивается"""
-        t = [x for x in self.big if self.X['stk_C'][self.t.index(x)] > 5][:7]; J = [self.t.index(x) for x in t]; C = self.X['stk_C'].astype(float); X = copy.deepcopy(self.X); X['stk_V'][J[4]] = 1.; np.savez(self.p, **X); new = STORE / f'live/{self.new}.npz'; self.addCleanup(lambda: new.unlink(missing_ok=True)); k = [.95, .95, 1.06, .97, .9, .975, .99]; Y = {**X, 'stk_P': X['stk_C'].copy()}
+        t = [x for x in self.big if self.X['stk_C'][self.t.index(x)] > 5][:8]; J = [self.t.index(x) for x in t]; C = self.X['stk_C'].astype(float); X = copy.deepcopy(self.X); X['stk_V'][J[4]] = 1.; np.savez(self.p, **X); new = STORE / f'live/{self.new}.npz'; self.addCleanup(lambda: new.unlink(missing_ok=True)); k = [.95, .95, 1.06, .97, .9, .975, .99, 1.01]; Y = {**X, 'stk_P': X['stk_C'].copy()}
         for j, m in zip(J, k):
             Y['stk_P'][j] = C[j] * m
         np.savez(new, **Y); at = int(dt.datetime.combine(self.new, dt.time(16), NY).timestamp()); R = [dict(symbol=x, quoteType='EQUITY', regularMarketTime=at, regularMarketPrice=C[j], regularMarketPreviousClose=C[j] * m) for x, j, m in zip(t, J, k)]; R[2]['ca'] = R[6]['ca'] = [dict(meta=dict(eventType='DIVIDEND', dateEpochMs=int(dt.datetime.combine(self.new, dt.time(9), NY).timestamp() * 1000), amount=str(round(C[J[2]] * .01, 6))))]
@@ -44,10 +44,10 @@ class Fix4(unittest.TestCase):
                 asked.append(x)
                 if x == t[3]:
                     raise ingest.YahooError('404')
-                old = {dt.date(2026, 6, 30): .1}; return {}, [], ({**old, self.new: C[J[0]] * .05} if x == t[0] else old if x in (t[2], t[5], t[6]) else {}), {}      # вторая не платила ни разу, шестая платила, но сегодняшней выплаты в ряде ещё нет, третья подорожала — это не выплата; у седьмой выплата объявлена другой суммой
-        self.addCleanup(lambda: (STATE / 'quiet.json').unlink(missing_ok=True)); A = load(STORE / 'assets.json'); P, paid = ingest.settle(R, A, self.pc, self.new, S()); self.assertEqual(sorted(asked), sorted([*t[:4], t[5], t[6]])); self.assertEqual(paid, {t[0]: .05, t[5]: .025, t[6]: .01}); Z = np.load(new)
-        np.testing.assert_allclose(Z['stk_P'][J], [C[J[0]] * .95, C[J[1]], C[J[2]] * .99, C[J[3]] * .97, C[J[4]] * .9, C[J[5]] * .975, C[J[6]] * .99], rtol=1e-5); self.assertEqual(int((Z['stk_P'] != Y['stk_P']).sum() - np.isnan(Y['stk_P']).sum()), 2)
-        keep = (STORE / 'ext/divs.csv').read_bytes(); self.addCleanup((STORE / 'ext/divs.csv').write_bytes, keep); inputs.divs(R, self.new); self.assertEqual(sorted((r['ticker'], r['frac']) for r in inputs.rows('divs.csv', str(self.new))), sorted([(t[0], '0.05'), (t[5], '0.025')]))
+                old = {dt.date(2026, 6, 30): .1}; return {}, [], ({**old, self.new: C[J[0]] * .05} if x == t[0] else {self.new: C[J[7]] * .04} if x == t[7] else old if x in (t[2], t[5], t[6]) else {}), {}      # вторая не платила ни разу, шестая платила, но сегодняшней выплаты в ряде ещё нет, третья подорожала — это не выплата; у седьмой выплата объявлена другой суммой, у восьмой она есть в ряде, а цена не уменьшена
+        self.addCleanup(lambda: (STATE / 'quiet.json').unlink(missing_ok=True)); A = load(STORE / 'assets.json'); P, paid = ingest.settle(R, A, self.pc, self.new, S()); self.assertEqual(sorted(asked), sorted([*t[:4], *t[5:]])); self.assertEqual(paid, {t[0]: .05, t[5]: .025, t[6]: .01, t[7]: .04}); Z = np.load(new)
+        np.testing.assert_allclose(Z['stk_P'][J], [C[J[0]] * .95, C[J[1]], C[J[2]] * .99, C[J[3]] * .97, C[J[4]] * .9, C[J[5]] * .975, C[J[6]] * .99, C[J[7]] * .96], rtol=1e-5); self.assertEqual(int((Z['stk_P'] != Y['stk_P']).sum() - np.isnan(Y['stk_P']).sum()), 3)
+        keep = (STORE / 'ext/divs.csv').read_bytes(); self.addCleanup((STORE / 'ext/divs.csv').write_bytes, keep); inputs.divs(R, self.new); self.assertEqual(sorted((r['ticker'], r['frac']) for r in inputs.rows('divs.csv', str(self.new))), sorted([(t[0], '0.05'), (t[5], '0.025'), (t[7], '0.04')]))
 
     def test_morning_check_skips_small(self):
         """утренняя сверка закрытий: мелкие бумаги, у которых Yahoo ошибается, тревогу не вызывают, бумаги с оборотом — вызывают"""
@@ -133,6 +133,17 @@ class Fix4(unittest.TestCase):
         R = [dict(q) for q in self.R]; q = next(q for q in R if q['symbol'] == 'IWM'); o = q.pop('regularMarketOpen'); self.assertEqual(ingest.headless(LAST), ['IWM']); self.assertIn('IWM', ingest.final_open(R, LAST)); self.assertEqual(load(STATE / 'opens.json'), {}); q['regularMarketOpen'] = o; self.assertEqual(ingest.final_open(R, LAST), ''); self.assertIn(str(LAST), load(STATE / 'opens.json'))
         with self.assertRaises(ValueError):
             diary.canon(dict(x=float('nan')))
+
+    def test_hung_github(self):
+        """git завис: один отказ без повторов, папка клона убрана вместе с её замком"""
+        import subprocess
+        p = STATE / 'pub-ledger/.git'; p.mkdir(parents=True); (p / 'index.lock').write_text(''); old = publish.subprocess.run, publish.clone; self.addCleanup(lambda: (setattr(publish.subprocess, 'run', old[0]), setattr(publish, 'clone', old[1]))); n = []
+        def hang(*a, **k):
+            n.append(k['timeout']); raise subprocess.TimeoutExpired('git', k['timeout'])
+        publish.subprocess.run = hang
+        with self.assertRaises(subprocess.TimeoutExpired):
+            publish.push('ledger', lambda p: None, 'x')
+        self.assertEqual(n, [120]); self.assertFalse((STATE / 'pub-ledger').exists())
 
     def test_open_beyond_the_range(self):
         """размах Yahoo не включает аукцион открытия NYSE: открытие за краем до 3 % остаётся, размах расширяется; дальше — ошибка источника"""
