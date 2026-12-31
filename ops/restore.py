@@ -17,7 +17,7 @@ def history():
         raise Broken(f'неизменная часть данных не та: {bad}. Где взять — ops/README.md, «Восстановление»')
     (STORE / 'hist').mkdir(exist_ok=True); h = EXT / 'hour.csv.gz'; new = EXT / 'hour-new.csv'
     for n in S:
-        shutil.copy(SRC / n, h if n == h.name else STORE / 'hist' / n)
+        to = h if n == h.name else STORE / 'hist' / n; to.unlink(missing_ok=True); shutil.copyfile(SRC / n, to)      # без прав источника: привезённые файлы бывают только для чтения, а hour.csv.gz дописывается
     if new.exists():
         with open(h, 'ab') as f:
             f.write(gzip.compress(new.read_bytes().split(b'\n', 1)[1], 6))

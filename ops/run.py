@@ -32,6 +32,16 @@ def soft(name, f, *a):
         warn(f'{name}: {e if isinstance(e, Alarm) else repr(e)}'[:200]); return None
 
 
+def tell():
+    """отпечатки только что сделанных записей — сразу в открытый репозиторий. GitHub не ответил — не беда: время доказывают службы отметок, а дневник целиком опубликует вечер"""
+    try:
+        journal.publish()
+    except Broken:
+        raise
+    except Exception as e:
+        log(f'!! дневник не опубликован, повторит следующий прогон: {e!r}'[:200])
+
+
 def idle(text):
     """прогон, которому сегодня нечего делать. Отметка нужна мосту тревог: холостой прогон не доказывает, что вчерашняя беда прошла"""
     log(text); write(STATE / 'idle', os.environ.get('INVOCATION_ID', ''))
@@ -72,12 +82,13 @@ def morning():
             err = e; log(f'!! снимок 09:{m}: {e!r}'[:300])
     if not best:
         raise err
-    q, L, p, m = best; late_ins = (seen('ins') or '') < str(cal.shift(d, -1))
+    q, L, p, m = best; late_ins = max(seen('ins') or '', seen('ins_day') or '') < str(cal.shift(d, -1))
     if late_ins:                                  # покупки вчерашнего дня ещё не пришли: список был бы пустым не по делу
         L.pop('ins', None)
     journal.record('morning', d, L, {k: d for k in L}, p, f'цены до открытия, снимок 09:{m}' + few(q))
     if late_ins:
         journal.because(d, 'ins', 'лента панели 840 не пришла до срока'); warn('вторая книга инсайдеров: лента 840 не пришла до срока')
+    soft('дневник', tell)
 
 
 def closing():
@@ -110,6 +121,7 @@ def closing():
         raise err
     q, R, p = best
     L, ex = lists.closing(d, R); log(f'списки на закрытие, котировок {q:.1%}'); journal.record('closing', d, L, ex, p, f'цены {now():%H:%M}, за {round(left())} мин до закрытия' + few(q))
+    soft('дневник', tell)
 
 
 def unconfirmed(d, why):
@@ -146,7 +158,7 @@ ENDS = ('bonds', 'rebal', 'exdiv')              # выходят в послед
 PAST = dict(adr=2, hot_n=1, hot_s=1)             # столько следующих дней отбирают и по ходу от прошлых открытий
 
 
-def wait_for(H, V, f, W=()):
+def wait_for(H, V, f, W=(), I=None):
     """неполный день портит не только себя: правила отбирают бумаги по ценам за 5–250 прошлых дней, и всё, что позже него, вышло бы другим. А дневник не правится задним числом.
     Поэтому позже такого дня не пишем ничего, пока его не соберут, — тогда всё допишется само. Не собрали за WAIT торговых дней — считаем с пропуском, без наблюдений, которым день нужен прямо: отбор по нему или ход долгой сделки.
     H — дни без цен; V — без стоимости активов: ею «дешёвые фонды» выбирают через день; W — с неподтверждёнными открытиями: на отбор следующих дней они почти не влияют, ждёт только нужное прямо. f — build.add_obs"""
@@ -158,6 +170,8 @@ def wait_for(H, V, f, W=()):
             ok[at(h) + 2: None if awaited(h) else at(h) + 3] = False
         for h in W if journal.MODE[k] in journal.OPENS else ():
             ok[at(h): at(h) + n] = False
+        if k == 'ins' and I:                          # покупки известны по день I: наблюдение следующего дня — последнее, что можно писать
+            ok[at(cal.nxt(I)) + 1:] = False
         m = ok[np.asarray(z['t'], int)]; w = {**z, **{q: z[q][m] for q in 'tyn'}}; r = f(out, k, D, w, al); z['open'] = w['open']; return r       # open — предварительные наблюдения последнего дня: их показывает страница
     return add
 
@@ -166,9 +180,9 @@ def main_with_holes(out, **k):
     """ежедневный расчёт движка; есть дни без цен или с неподтверждёнными открытиями — наблюдения, которым они нужны, не пишутся"""
     import build
     from store import Store
-    H, V = holes(build.TAIL), ingest.nav_holes(build.TAIL); a = str(Store(STORE, groups=()).days[-1]); W = [d for d in unsure(build.TAIL) if str(d) != a]; old = build.add_obs       # последний день — забота calc: его показываем
-    if H or V or W:
-        log('дни без цен:', [str(h) for h in H], 'без стоимости активов:', [str(h) for h in V], 'с неподтверждёнными открытиями:', [str(h) for h in W]); build.add_obs = wait_for(H, V, old, W)
+    H, V = holes(build.TAIL), ingest.nav_holes(build.TAIL); a = str(Store(STORE, groups=()).days[-1]); W = [d for d in unsure(build.TAIL) if str(d) != a]; old = build.add_obs; I = seen('ins'); I = dt.date.fromisoformat(I) if I and cal.nxt(dt.date.fromisoformat(I)) < dt.date.fromisoformat(a) else None       # последний день — забота calc: его показываем
+    if H or V or W or I:
+        log('дни без цен:', [str(h) for h in H], 'без стоимости активов:', [str(h) for h in V], 'с неподтверждёнными открытиями:', [str(h) for h in W], *(('покупки инсайдеров полны до', str(I)) if I else ())); build.add_obs = wait_for(H, V, old, W, I)
     try:
         return build.main(STORE, out, daily=True, **k)
     finally:
@@ -181,7 +195,7 @@ def calc():
     import build, rules as ru
     from store import Store
     D = Store(STORE, groups=()).days; a = str(D[-1]); b = str(D[-2]); s = lambda i: seen(i) or ''
-    hold = [k for k, bad in (('weekend', s('cboe') < a), ('gaps', s('cboe') < b), ('news', s('cboe') < b), ('ibit', s('eve') < b), ('vix', s('vx') < b or s('cboe') < b), ('ins', s('ins') < b), ('traps', s('hour') < a)) if bad]
+    hold = [k for k, bad in (('weekend', s('cboe') < a), ('gaps', s('cboe') < b), ('news', s('cboe') < b), ('ibit', s('eve') < b), ('vix', s('vx') < b or s('cboe') < b), ('traps', s('hour') < a)) if bad]
     if hold:
         log('ждут своего входа:', hold)
     rep = {}; old = build.OPEN
@@ -275,15 +289,19 @@ def mend(minutes=25):
 
 def redo():
     """после тревоги «файл дня разошёлся с рядами»: снимок открытий оказался не окончательным, а наблюдения по нему уже записаны. Открытия таких дней снова не подтверждены и берутся из рядов, наблюдения с первого из них пишутся заново; прежние — в redo/.
-    Итоги сделок в дневнике остаются как были: он не правится"""
+    Итоги сделок в дневнике остаются как были: он не правится.
+    Дни из STATE/redo.json — в них сперва вернуть открытия за краем размаха (ingest.edge); открытия этих дней подтверждены и остаются"""
     bad = [d for d, z in load(STATE / 'etalon.json', {}).items() if z.get('open20', 1) < ingest.NEAR and not sure().get(d, 'ряды').startswith('ряды')]
-    if not bad:
+    edge = [d for d in load(STATE / 'redo.json', []) if filed(dt.date.fromisoformat(d))]
+    if not bad and not edge:
         return idle('дней, чьи открытия разошлись с рядами, нет')
-    to = STATE / f'redo/{now():%Y%m%d-%H%M%S}'; shutil.copytree(OUT / 'obs', to / 'obs'); shutil.copy(STATE / 'opens.json', to)
+    to = STATE / f'redo/{now():%Y%m%d-%H%M%S}'; shutil.copytree(OUT / 'obs', to / 'obs'); shutil.copy(STATE / 'opens.json', to); first = min(bad + edge)
+    for d in edge:
+        shutil.copy(STORE / f'live/{d}.npz', to); ingest.edge(dt.date.fromisoformat(d))
     for f in (OUT / 'obs').glob('*.csv'):
         if not f.name.endswith('.money.csv'):    # деньги дня уточняются дописыванием, их резать не надо
-            h, *R = f.read_text().splitlines(True); write(f, h + ''.join(x for x in R if x[:10] < min(bad)))
-    dump(STATE / 'opens.json', {d: how for d, how in sure().items() if d not in bad}); log(f'открытия {", ".join(bad)} берутся заново, наблюдения с {min(bad)} пишутся заново; прежние — {to}'); mend(); soft('расчёт', calc); finish()
+            h, *R = f.read_text().splitlines(True); write(f, h + ''.join(x for x in R if x[:10] < first))
+    dump(STATE / 'opens.json', {d: how for d, how in sure().items() if d not in bad}); log(f'открытия {", ".join(bad) or "—"} берутся заново, наблюдения с {first} пишутся заново; прежние — {to}'); mend(); soft('расчёт', calc); (STATE / 'redo.json').unlink(missing_ok=True); finish()
 
 
 def lost():

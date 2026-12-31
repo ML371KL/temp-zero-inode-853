@@ -16,6 +16,11 @@ def actions(q,day):
         elif m.get('eventType')=='SPLIT':
             r=str(m.get('splitRatio') or ''); n=[float(x) for x in r.replace('-',':').replace('/',':').split(':') if x.replace('.','',1).isdigit()]; sp*=n[0]/n[1] if len(n)==2 and n[1] else 1.
     return dv,sp
+EDGE=.03            # размах дня у Yahoo не включает аукцион открытия NYSE: 22–24.12.2026 за край вышли 387 открытий, все верны (Massive); дальше 3 % — 5 из 773, это уже ошибка
+def span(o,h,l,c):
+    """открытие, максимум и минимум дня: открытие за краем размаха остаётся, а размах, как в истории, расширяется до него"""
+    if not(o and h and l and l*(1-EDGE)<=o<=h*(1+EDGE)): return None,h or c,l or c
+    return o,max(h,o),min(l,o)
 def upcoming(R):
     """объявленные выплаты вперёд — вход правила «перед крупной выплатой»: (бумага, экс-дата, доля цены)"""
     o=[]
@@ -39,7 +44,7 @@ def day(R,assets,when,prevC=None):
             pc=float(prevC[g][i]) if prevC is not None and i<len(prevC[g]) else np.nan
             if np.isfinite(pc) and abs(p/pc-1)>.002:                                              # Yahoo уже поправил вчерашнее закрытие (сплит) или данные разошлись
                 k=pc/p; W.append((t,'сплит' if min(abs(k-r) for r in(2,3,4,5,8,10,15,20,25,30,50,.5,1/3,.25,.2,.1))<.02*k or sp!=1 else 'вчерашнее закрытие расходится',round(k,4)))
-            Z['O'][i]=o if o and h and l and l*.999<=o<=h*1.001 else np.nan; Z['H'][i],Z['L'][i],Z['C'][i],Z['V'][i]=h or c,l or c,c,v or 0; Z['P'][i]=p        # Yahoo уже вычел сегодняшний дивиденд и учёл сплит: проверено 22.12.2026 на 14 бумагах с экс-датой
+            o,h,l=span(o,h,l,c); Z['O'][i]=np.nan if o is None else o; Z['H'][i],Z['L'][i],Z['C'][i],Z['V'][i]=h,l,c,v or 0; Z['P'][i]=p        # Yahoo уже вычел сегодняшний дивиденд и учёл сплит: проверено 22.12.2026 на 14 бумагах с экс-датой
         X.update({f'{g}_{f}':v for f,v in Z.items()}); X.update({'fnd_N':N} if g=='fnd' else {})
     return X,W
 def write(root,when,X,assets,prevC=None):

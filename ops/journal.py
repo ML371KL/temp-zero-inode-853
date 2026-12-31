@@ -117,6 +117,10 @@ def results():
         else:
             r = [move(i[0], m, a, b) for i in it]; w = [i[2] for i in it]
         r, w = np.array(r, float), np.array(w, float); k = np.isfinite(r); hedge = move(AGAINST[o['rule']], 'oc' if m == 'lim' else m, a, b) if o['rule'] in AGAINST else 0.; sd = np.array([i[1] for i in it], float)
+        if not np.isfinite(hedge):                    # у фонда, против которого меряем, нет цены этого дня: NaN в итоге остался бы навсегда и остановил бы страницу
+            if o['exit'] < str(cal.shift(last_open(), -15)):
+                d.result(o['rule'], o['entry'], dict(x=None, deals=0, lost=len(it), items=[], note=f'нет цены {AGAINST[o["rule"]]}', made=utc().isoformat(timespec='seconds'))); n += 1
+            continue
         x = float((w[k] * sd[k] * (r[k] - hedge)).sum() / w[k].sum()) if k.any() else None
         d.result(o['rule'], o['entry'], dict(x=None if x is None else round(x, 6), deals=int(k.sum()), lost=int((~k).sum()), items=[[i[0], i[1], None if not np.isfinite(v) else round(float(v), 5)] for i, v in zip(it, r)], hedge=round(float(hedge), 6), made=utc().isoformat(timespec='seconds'))); n += 1
     log(f'итогов записано: {n}'); return n

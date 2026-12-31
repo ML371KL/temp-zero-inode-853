@@ -152,7 +152,7 @@ class Etalon(Case):
         with self.assertRaises(Alarm):
             ingest.day_file(self.true[LAST], LAST); ingest.etalon(b, LAST)
         bad = daytime(self.true[DAY], 3); ingest.amend(DAY, lambda Z: Z['stk_O'].__setitem__(slice(None), [next(q[O] for q in bad if q['symbol'] == t) for t in load(STORE / 'assets.json')['stk']['t']]))
-        with self.assertRaisesRegex(Alarm, 'разошёлся с рядами: ближе 0,2 % закрытий 100%, открытий [0-8]'):
+        with self.assertRaisesRegex(Alarm, r'разошёлся с рядами: ближе 0,2 % закрытий 100% \(до 0,01 % — 100%\), открытий NASDAQ [0-8]'):
             ingest.etalon(b, DAY)
         day = []; old = ingest.etalon, feed.snapshot; ingest.etalon = lambda y, d, k=250: day.append(d); feed.snapshot = lambda l, s=None: (self.true[LAST], None); feed.client = lambda: (tf.Net(), 'посредник'); self.addCleanup(lambda: (setattr(ingest, 'etalon', old[0]), setattr(feed, 'snapshot', old[1]))); tl.Steps.quiet(self); (STATE / 'etalon.json').unlink(); at('2026-12-22', '08:30'); run.main('check'); self.assertEqual(day, [DAY])
 
@@ -163,7 +163,7 @@ class Etalon(Case):
             ingest.amend(DAY, lambda Z: Z['stk_C'].__setitem__(slice(None), np.where(np.arange(len(C)) % 8, C, C * (1 + x))))
         shift(.0005); ingest.etalon(b, DAY); z = load(STATE / 'etalon.json')[str(DAY)]; self.assertLess(z['close1'], .95); self.assertEqual(z['close20'], 1.)
         shift(.005)
-        with self.assertRaisesRegex(Alarm, 'закрытий 8'):
+        with self.assertRaisesRegex(Alarm, 'закрытий [89]\d%'):
             ingest.etalon(b, DAY)
 
 

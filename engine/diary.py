@@ -5,7 +5,7 @@ ledger/ГГГГ-ММ-ДД/<правило>-<вход>.json — запись; р�
 import json,hashlib,os,subprocess,datetime as dt,urllib.request; from pathlib import Path
 ROOTS=os.environ.get('S853_TSA_ROOTS') or str(Path(__file__).resolve().parent/'tsa-roots.pem')
 TSA=(('digicert','http://timestamp.digicert.com'),('freetsa','https://freetsa.org/tsr'))
-canon=lambda o: json.dumps(o,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
+canon=lambda o: json.dumps(o,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()        # NaN в записи остался бы навсегда и остановил бы страницу: лучше отказ
 sha=lambda b: hashlib.sha256(b).hexdigest()
 class Diary:
     def __init__(s,root): s.r=Path(root); s.r.mkdir(parents=True,exist_ok=True); s.c=s.r/'chain.jsonl'
