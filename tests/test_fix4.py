@@ -117,6 +117,14 @@ class Fix4(unittest.TestCase):
             return f
         journal.publish = bad(OSError('x')); run.soft('дневник', run.tell); self.assertEqual((WARN, run.RED), ([], [])); journal.publish = bad(Broken('x')); run.soft('дневник', run.tell); self.assertEqual(len(run.RED), 1); run.RED.clear()
 
+    def test_no_open_of_the_market(self):
+        """нет открытия IWM — день не подтверждён, хоть снимок и годен; вернулось — подтверждён. NaN в запись дневника не попадает"""
+        import diary
+        F = load(STORE / 'assets.json')['fnd']['t']; j = F.index('IWM'); X = copy.deepcopy(self.X); X['fnd_O'][j] = np.nan; np.savez(self.p, **X); old = load(STATE / 'opens.json', {}), ingest.judge; self.addCleanup(lambda: (dump(STATE / 'opens.json', old[0]), setattr(ingest, 'judge', old[1]))); dump(STATE / 'opens.json', {}); ingest.judge = lambda R, d: ('', .2)
+        R = [dict(q) for q in self.R]; q = next(q for q in R if q['symbol'] == 'IWM'); o = q.pop('regularMarketOpen'); self.assertEqual(ingest.headless(LAST), ['IWM']); self.assertIn('IWM', ingest.final_open(R, LAST)); self.assertEqual(load(STATE / 'opens.json'), {}); q['regularMarketOpen'] = o; self.assertEqual(ingest.final_open(R, LAST), ''); self.assertIn(str(LAST), load(STATE / 'opens.json'))
+        with self.assertRaises(ValueError):
+            diary.canon(dict(x=float('nan')))
+
     def test_open_beyond_the_range(self):
         """размах Yahoo не включает аукцион открытия NYSE: открытие за краем до 3 % остаётся, размах расширяется; дальше — ошибка источника"""
         self.assertEqual(co.span(10.2, 10., 9., 9.5), (10.2, 10.2, 9.)); self.assertEqual(co.span(8.8, 10., 9., 9.5), (8.8, 10., 8.8)); self.assertEqual(co.span(9.5, 10., 9., 9.5), (9.5, 10., 9.)); self.assertEqual(co.span(10.4, 10., 9., 9.5), (None, 10., 9.)); self.assertEqual(co.span(None, 10., 9., 9.5), (None, 10., 9.)); self.assertEqual(co.span(9.5, None, None, 9.4), (None, 9.4, 9.4))

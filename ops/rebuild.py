@@ -12,7 +12,7 @@ from yahoo import YahooError
 
 GR, PART, OPART = ingest.GR, STATE / 'rebuild.jsonl', STATE / 'opens.jsonl'
 NIGHTS = 3                                       # столько ночей подряд одна и та же бумага отвечает ошибкой, а остальные нет — дальше считаем её пустой
-MAIN = ('SPY', 'QQQ', 'IWM')                     # без этих дня не бывает: пустыми не считаем никогда
+MAIN = ingest.MAIN                               # без этих дня не бывает: пустыми не считаем никогда
 
 
 def alive(y):
@@ -103,7 +103,7 @@ def write(days):
             n = co.write(STORE, str(day), X, A, ingest.prev_close(day)[0])
         except ValueError as e:
             PART.unlink(); raise Alarm(daily(f'сборка дня {day}: {e}')) from e
-        sure(day, 'ряды Yahoo'); inputs.append('divs.csv', sorted(big, key=lambda r: r['ticker']), ('ticker', 'date')); log(f'день {day} собран из рядов: акций {n}'); o.append(day)
+        ingest.headless(day) or sure(day, 'ряды Yahoo'); inputs.append('divs.csv', sorted(big, key=lambda r: r['ticker']), ('ticker', 'date')); log(f'день {day} собран из рядов: акций {n}'); o.append(day)
     PART.unlink(); return o
 
 
@@ -142,8 +142,8 @@ def step(y, minutes=25):
 
 
 def nasdaq(day):
-    """чьё открытие проверять рядом: только у NASDAQ дневное бывает неверным. Акции с оборотом дня от $0,5 млн — мельче правила «от открытия» почти не берут — и QQQ"""
-    A = load(STORE / 'assets.json'); al = load(STATE / 'alias.json', {}); Z = np.load(STORE / f'live/{day}.npz'); v = np.nan_to_num(Z['stk_C'] * Z['stk_V']); return [('fnd', A['fnd']['t'].index('QQQ'), 'QQQ')] + [('stk', int(i), ask(A['stk']['t'][i], al)) for i in np.argsort(-v, kind='stable') if v[i] >= 5e5 and A['stk']['ex'][i] == 'NASDAQ']
+    """чьё открытие проверять рядом: только у NASDAQ дневное бывает неверным. Акции с оборотом дня от $0,5 млн — мельче правила «от открытия» почти не берут. И три главных фонда: без их открытия день не подтверждается"""
+    A = load(STORE / 'assets.json'); al = load(STATE / 'alias.json', {}); Z = np.load(STORE / f'live/{day}.npz'); v = np.nan_to_num(Z['stk_C'] * Z['stk_V']); return [('fnd', A['fnd']['t'].index(t), t) for t in MAIN] + [('stk', int(i), ask(A['stk']['t'][i], al)) for i in np.argsort(-v, kind='stable') if v[i] >= 5e5 and A['stk']['ex'][i] == 'NASDAQ']
 
 
 def opens(y, minutes=25):
@@ -158,7 +158,7 @@ def opens(y, minutes=25):
         W = [d for d in W if d in B]
     days = collect(y, W, minutes, OPART, nasdaq) if W or OPART.exists() else []; L = [json.loads(x) for x in OPART.read_text().splitlines()[1:]] if days else []; done = False
     for q, day in enumerate(days):
-        Z = np.load(STORE / f'live/{day}.npz'); O = {g: Z[f'{g}_O'].copy() for g in ('stk', 'fnd')}; m = n = big = 0
+        Z = np.load(STORE / f'live/{day}.npz'); O, H, L_ = ({g: Z[f'{g}_{f}'].copy() for g in ('stk', 'fnd')} for f in 'OHL'); m = n = big = 0
         for g, i, *r in L:
             c, p, r = Z[f'{g}_C'][i], Z[f'{g}_P'][i], r[q]
             if not np.isfinite(c):
@@ -167,10 +167,13 @@ def opens(y, minutes=25):
             if r and r[0] and abs(r[3] / c - 1) < .002:
                 n += 1; old = O[g][i]
                 if np.isfinite(old) or abs(r[0] / p - 1) <= .12:       # выброшенное подозрительное открытие с тем же разрывом не возвращаем
-                    big += not abs(old / r[0] - 1) <= .002; O[g][i] = r[0]
+                    big += not abs(old / r[0] - 1) <= .002; O[g][i] = r[0]; H[g][i], L_[g][i] = max(H[g][i], r[0]), min(L_[g][i], r[0])
         log(f'открытия {day} из рядов: пришли у {n} бумаг из {m}, поправлено больше чем на 0,2 % — {big}')
         if n >= .9 * m:
-            ingest.amend(day, lambda X: X.update({f'{g}_O': v for g, v in O.items()})); sure(day, 'ряды Yahoo'); done = True
+            ingest.amend(day, lambda X: X.update({f'{g}_{f}': v for f, W_ in zip('OHL', (O, H, L_)) for g, v in W_.items()})); lack = ingest.headless(day)
+            if lack:
+                log(f'открытия {day} из рядов: нет {", ".join(lack)}, день не подтверждён'); continue
+            sure(day, 'ряды Yahoo'); done = True
     if days:
         OPART.unlink()
     return done

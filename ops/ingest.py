@@ -11,6 +11,7 @@ from yahoo import YahooError, symbol
 GR = ('stk', 'fnd', 'prf')
 
 
+MAIN = ('SPY', 'QQQ', 'IWM')                     # против них меряется ход правил: без их открытия день не подтверждён
 LIQUID = 3e5                                     # оборот прошлого дня, $: у бумаг мельче Yahoo назавтра часто называет неверное вчерашнее закрытие (29.12.2026 — 104 из 119 расхождений; наше совпало с Massive у 100 из 100), правила их не берут
 
 
@@ -22,6 +23,11 @@ def liquid(day):
     G = S.g['stk']
     with np.errstate(all='ignore'):
         return {t for t, k in zip(G.t, G.C[-1].astype(float) * G.V[-1] >= LIQUID) if k}
+
+
+def headless(day):
+    """у каких из MAIN в файле дня нет открытия. Расчёт счёл бы, что рынок не двигался, а итог в дневнике вышел бы NaN"""
+    T = load(STORE / 'assets.json')['fnd']['t']; O = np.load(STORE / f'live/{day}.npz')['fnd_O']; return [t for t in MAIN if not np.isfinite(O[T.index(t)])]
 
 
 def nav_day(ts):
@@ -198,7 +204,10 @@ def final_open(R, day, how='снимок'):
                 w.append(t)
     if n:
         amend(day, lambda X: X.update({f'{g}_{f}': Z[f'{g}_{f}'] for g in GR for f in 'OHL'}))
-    log(f'открытия {day}, {how}: поправлено {n}, из них больше чем на 0,2 % — {big} {w[:8]}'); sure(day, how); return ''
+    log(f'открытия {day}, {how}: поправлено {n}, из них больше чем на 0,2 % — {big} {w[:8]}'); lack = headless(day)
+    if lack:
+        why = f'нет открытия {", ".join(lack)}'; log(f'открытия {day}, {how}: {why}'); return why
+    sure(day, how); return ''
 
 
 def edge(day):
