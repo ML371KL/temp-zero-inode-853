@@ -32,10 +32,33 @@ class Fix4(unittest.TestCase):
         f = lambda h, m, d=LAST: [{**q, 'regularMarketTime': int(dt.datetime.combine(d, dt.time(h, m), NY).timestamp())} for q in self.R if q['quoteType'] == 'MUTUALFUND']; n = lambda: int(np.isfinite(np.load(p)['fnd_N']).sum())
         ingest.fill_nav(f(18, 9)); self.assertEqual(n(), 0); ingest.fill_nav(f(18, 49)[:5]); self.assertEqual(n(), 5); ingest.fill_nav(f(8, 8, self.new)); self.assertEqual(n(), 60)
 
-    def test_quiet_dividend_needs_turnover(self):
-        """выплата без события у Yahoo выводится из закрытия, поэтому только у бумаг с оборотом"""
-        keep = (STORE / 'ext/divs.csv').read_bytes(); self.addCleanup((STORE / 'ext/divs.csv').write_bytes, keep); p = self.p; X = copy.deepcopy(self.X); j = [self.t.index(t) for t in self.big if self.X['stk_C'][self.t.index(t)] > 5][:2]; X['stk_V'][j[1]] = 1.; np.savez(p, **X); at = int(dt.datetime.combine(self.new, dt.time(16), NY).timestamp())
-        R = [dict(symbol=self.t[i], quoteType='EQUITY', regularMarketTime=at, regularMarketPrice=float(X['stk_C'][i]), regularMarketPreviousClose=float(X['stk_C'][i]) * .95) for i in j]; inputs.divs(R, self.new); self.assertEqual([r['ticker'] for r in inputs.rows('divs.csv', str(self.new))], [self.t[j[0]]])
+    def test_settle(self):
+        """вчерашнее закрытие Yahoo не наше: выплату подтверждает ряд — остаётся его цена, и выплата идёт в divs.csv; не подтверждает — берётся своё закрытие, с объявленной выплатой; ряд молчит — всё как было; мелкая бумага не спрашивается"""
+        t = [x for x in self.big if self.X['stk_C'][self.t.index(x)] > 5][:5]; J = [self.t.index(x) for x in t]; C = self.X['stk_C'].astype(float); X = copy.deepcopy(self.X); X['stk_V'][J[4]] = 1.; np.savez(self.p, **X); new = STORE / f'live/{self.new}.npz'; self.addCleanup(lambda: new.unlink(missing_ok=True)); k = [.95, .95, 1.06, .97, .9]; Y = {**X, 'stk_P': X['stk_C'].copy()}
+        for j, m in zip(J, k):
+            Y['stk_P'][j] = C[j] * m
+        np.savez(new, **Y); at = int(dt.datetime.combine(self.new, dt.time(16), NY).timestamp()); R = [dict(symbol=x, quoteType='EQUITY', regularMarketTime=at, regularMarketPrice=C[j], regularMarketPreviousClose=C[j] * m) for x, j, m in zip(t, J, k)]; R[2]['ca'] = [dict(meta=dict(eventType='DIVIDEND', dateEpochMs=int(dt.datetime.combine(self.new, dt.time(9), NY).timestamp() * 1000), amount=str(C[J[2]] * .01)))]
+        asked = []
+        class S:
+            def chart(s, x, **kw):
+                asked.append(x)
+                if x == t[3]:
+                    raise ingest.YahooError('404')
+                return {}, [], ({self.new: C[J[0]] * .05} if x == t[0] else {}), {}
+        self.addCleanup(lambda: (STATE / 'quiet.json').unlink(missing_ok=True)); A = load(STORE / 'assets.json'); P, paid = ingest.settle(R, A, self.pc, self.new, S()); self.assertEqual(sorted(asked), sorted(t[:4])); self.assertEqual(paid, {t[0]: .05}); Z = np.load(new)
+        np.testing.assert_allclose(Z['stk_P'][J], [C[J[0]] * .95, C[J[1]], C[J[2]] * .99, C[J[3]] * .97, C[J[4]] * .9], rtol=1e-5); self.assertEqual(int((Z['stk_P'] != Y['stk_P']).sum() - np.isnan(Y['stk_P']).sum()), 2)
+        keep = (STORE / 'ext/divs.csv').read_bytes(); self.addCleanup((STORE / 'ext/divs.csv').write_bytes, keep); inputs.divs(R, self.new); self.assertEqual([(r['ticker'], r['frac']) for r in inputs.rows('divs.csv', str(self.new))], [(t[0], '0.05')])
+
+    def test_morning_check_skips_small(self):
+        """утренняя сверка закрытий: мелкие бумаги, у которых Yahoo ошибается, тревогу не вызывают, бумаги с оборотом — вызывают"""
+        X = copy.deepcopy(self.X); small = [i for i in range(len(self.t)) if np.isfinite(X['stk_C'][i])][-60:]; X['stk_V'][small] = 1.; np.savez(self.p, **X); at = int(dt.datetime.combine(LAST, dt.time(16), NY).timestamp()); A = {t: float(c) for t, c in zip(self.t, X['stk_C']) if np.isfinite(c)}; f = lambda bad: [dict(symbol=t.replace('.', '-'), regularMarketPrice=c * (1.01 if self.t.index(t) in bad else 1), regularMarketTime=at) for t, c in A.items()]
+        try:
+            ingest.verify(f(small), LAST); ok = True
+        except Alarm as e:
+            ok = 'разошлись 0' in str(e)                   # на выдуманном рынке бумаг меньше двух тысяч: важно, что расхождений нет
+        self.assertTrue(ok)
+        with self.assertRaisesRegex(Alarm, 'разошлись 60'):
+            ingest.verify(f([self.t.index(t) for t in self.big if self.t.index(t) not in small][:60]), LAST)
 
     def test_sec_shut(self):
         """биржа работает, SEC нет: второй понедельник октября, 11 ноября с переносом с выходного, разовые дни из файла"""
@@ -93,6 +116,19 @@ class Fix4(unittest.TestCase):
         for k in X:
             np.testing.assert_array_equal(Z[k][same] if k in ('stk_O', 'stk_H') else Z[k], X[k][same] if k in ('stk_O', 'stk_H') else X[k], err_msg=k)
         self.assertEqual(ingest.edge(LAST), 0); self.assertIsNone(ingest.edge(DAY))
+
+    def test_edge_nasdaq(self):
+        """NASDAQ: на месте отвергнутого верного открытия стоит первая сделка. Её заменяет снимок, давший открытия дня; открытие, которое снимок и так мог поставить, не трогается"""
+        import gzip
+        nq = [t for t in self.big if self.ex[self.t.index(t)] == 'NASDAQ'][:2]; J = [self.t.index(t) for t in nq]; old = load(STATE / 'opens.json', {}); dump(STATE / 'opens.json', {str(LAST): 'снимок 16:16'}); self.addCleanup(lambda: dump(STATE / 'opens.json', old)); SNAP.mkdir(exist_ok=True); R = [dict(q) for q in self.R]; N = [dict(q) for q in self.R]
+        for q in N:
+            if q['symbol'] == nq[0]:
+                q['regularMarketOpen'] = q['regularMarketDayHigh'] * 1.02
+            if q['symbol'] == nq[1]:
+                q['regularMarketOpen'] = (q['regularMarketDayHigh'] + q['regularMarketDayLow']) / 2
+        for name, Q in (('1830-close', R), ('1616-open', N)):
+            f = SNAP / f'{LAST}-{name}.jsonl.gz'; f.write_bytes(gzip.compress('\n'.join(map(json.dumps, Q)).encode())); self.addCleanup(f.unlink)
+        self.assertEqual(ingest.edge(LAST), 1); Z = np.load(self.p); np.testing.assert_allclose([Z['stk_O'][J[0]], Z['stk_H'][J[0]]], [self.X['stk_H'][J[0]] * 1.02] * 2, rtol=1e-6); self.assertEqual(Z['stk_O'][J[1]], self.X['stk_O'][J[1]])
 
     def test_redo_by_list(self):
         """redo.json: открытия дня возвращаются, наблюдения с него пишутся заново, прежние — в redo/, список стирается; подтверждения открытий остаются"""

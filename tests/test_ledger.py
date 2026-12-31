@@ -187,8 +187,8 @@ class Universe(Case):
             assets.listed = listed; (STORE / 'assets.json').write_bytes(keep); [p.write_bytes(b) for p, b in raw.items()]
 
     def test_dividend_without_event(self):
-        """выплаты нет в событиях Yahoo, но вчерашнее закрытие он на неё уменьшил"""
-        L = tf.quotes(LAST); D = tf.quotes(DAY); self.drop(DAY, LAST); ingest.day_file(D, DAY); q = next(q for q in L if q['symbol'] == 'S007'); q['regularMarketPreviousClose'] *= .96; keep = (EXT / 'divs.csv').read_bytes()
+        """выплаты нет в событиях Yahoo, но вчерашнее закрытие он на неё уменьшил, а ряд бумаги её назвал (ingest.settle)"""
+        L = tf.quotes(LAST); D = tf.quotes(DAY); self.drop(DAY, LAST); ingest.day_file(D, DAY); q = next(q for q in L if q['symbol'] == 'S007'); q['regularMarketPreviousClose'] *= .96; keep = (EXT / 'divs.csv').read_bytes(); dump(STATE / 'quiet.json', {str(LAST): {'S007': .04}}); self.addCleanup((STATE / 'quiet.json').unlink)
         try:
             inputs.divs(L, LAST); r = inputs.rows('divs.csv', str(LAST)); self.assertEqual([(x['ticker'], round(float(x['frac']), 3)) for x in r if x['ticker'] == 'S007'], [('S007', .04)]); self.assertEqual(len([x for x in r if x['date'] == str(LAST)]), 1 + sum(x.split(b',')[1] == str(LAST).encode() for x in keep.split(b'\n') if b',' in x))
         finally:

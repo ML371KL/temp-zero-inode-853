@@ -11,7 +11,7 @@ from yahoo import YahooError, symbol
 GR = ('stk', 'fnd', 'prf')
 
 
-LIQUID = 3e5                                     # оборот прошлого дня, $: у бумаг мельче Yahoo вечером часто показывает не официальное закрытие (29.12.2026 — 104 из 119 расхождений у таких), правила их не берут
+LIQUID = 3e5                                     # оборот прошлого дня, $: у бумаг мельче Yahoo назавтра часто называет неверное вчерашнее закрытие (29.12.2026 — 104 из 119 расхождений; наше совпало с Massive у 100 из 100), правила их не берут
 
 
 def liquid(day):
@@ -67,6 +67,11 @@ def day_file(R, day, client=None):
         except Exception as e:
             log(f'открытия {day}: {e!r}'[:200])
         check_open(day, dict(np.load(p)), A, client)
+        if not gap and (STORE / f'live/{last}.npz').exists():
+            try:
+                settle(R, A, pc, day, client)
+            except Exception as e:                 # день уже на диске: останется цена Yahoo, как было
+                log(f'вчерашние закрытия {day}: {e!r}'[:200])
     if len(far) > .01 * max(len(liq), 1000) and (STORE / f'live/{last}.npz').exists():        # первый день после истории: у истории другой источник закрытий и цены до осенних сплитов, расхождения ожидаемы
         warn(f'вчерашнее закрытие разошлось у {len(far)} бумаг из {len(liq)}')
     return True
@@ -88,6 +93,29 @@ def late_file(R, day):
     if n < co.MIN_SHARE * m:
         warn(f'снимок до закрытия за {day} куцый: {n} бумаг из {m}'); return False
     p.parent.mkdir(exist_ok=True); t = STATE / f'late-{day}.npz'; np.savez_compressed(t, **X); os.replace(t, p); log(f'снимок до закрытия за {day}: акций {n} из {m}'); return True
+
+
+def settle(R, A, pc, day, y, limit=60):
+    """вчерашнее закрытие, которое Yahoo называет не так, как мы. Наше верно, а у Yahoo — либо выплата, о которой он не объявил, либо ошибка. Решает ряд бумаги: есть в нём выплата этого дня, которая объясняет цену, — остаётся цена Yahoo; нет — своё закрытие с учётом объявленного.
+    Только акции с оборотом: у фондов и префов в рядах есть не все выплаты, а ложных цен у них не видно. Ряд не ответил — всё остаётся как было. Найденные выплаты — в quiet.json, оттуда их берёт inputs.divs"""
+    Q = {q['symbol']: q for q in R}; T = A['stk']['t']; C = dict(zip(T, pc['stk'])); far = sorted(set(differ(R, A, pc, day, liquid(prev_close(day)[1])))); P, paid, mute = {}, {}, []
+    for t in far[:limit]:
+        q = Q[symbol(t)]; dv, sp = co.actions(q, day); p, own = q['regularMarketPreviousClose'], float(C[t]) / sp
+        try:
+            _, _, dd, _ = y.chart(ask(t), rng='5d')
+        except Shut as e:
+            log(e); mute += far[far.index(t):]; break
+        except (YahooError, KeyError, IndexError, TypeError):
+            mute.append(t); continue
+        d = dd.get(day)
+        if d and abs(p / (own - d) - 1) <= .002:
+            paid[t] = round(d / own, 5)
+        else:
+            P[T.index(t)] = own - dv
+    if P:
+        amend(day, lambda X: X['stk_P'].__setitem__(list(P), list(P.values())))
+    z = load(STATE / 'quiet.json', {}); z[str(day)] = paid; dump(STATE / 'quiet.json', dict(sorted(z.items())[-20:]))
+    log(f'вчерашнее закрытие Yahoo: выплаты без объявления {sorted(paid)}, ошибка — взято своё {[T[i] for i in P][:12]}, ряд не ответил {mute}'); return P, paid
 
 
 def differ(R, A, pc, day, only=None):
@@ -172,16 +200,18 @@ def final_open(R, day, how='снимок'):
 
 
 def edge(day):
-    """до 31.12.2026 верное открытие за краем размаха выбрасывалось. Вернуть их в записанный день из вечернего снимка: у бирж, кроме NASDAQ, открытие вечером то же; у NASDAQ — из того снимка, что дал открытия дня. Разрыв больше 12 % не трогаем: его выбросил check_open"""
+    """до 31.12.2026 верное открытие за краем размаха выбрасывалось. Вернуть их в записанный день из вечернего снимка: у бирж, кроме NASDAQ, открытие вечером то же; у NASDAQ — из того снимка, что дал открытия дня: там на месте выброшенного стоит первая сделка, её и заменяем. Разрыв больше 12 % не трогаем: его выбросил check_open"""
     p = STORE / f'live/{day}.npz'; f = feed.latest('close', day)
     if not p.exists() or not f:
         return None
     Q = {q['symbol']: q for q in feed.read(f)}; how = sure().get(str(day), ''); s = SNAP / f'{day}-{how[-5:].replace(":", "")}-open.jsonl.gz'; N = {q['symbol']: q for q in feed.read(s)} if s.exists() else {}; A = load(STORE / 'assets.json'); Z = dict(np.load(p)); n = 0
     for g in GR:
         O, H, L, P = [Z[f'{g}_{k}'] for k in 'OHLP']
-        for i in np.flatnonzero(~np.isfinite(O) & np.isfinite(H)):
-            t = symbol(A[g]['t'][i]); q = (N if Q.get(t, {}).get('exchange') in NQ else Q).get(t) or {}; o = q.get('regularMarketOpen')
-            if o and day_of(q.get('regularMarketTime') or 0) == day and L[i] * (1 - co.EDGE) <= o <= H[i] * (1 + co.EDGE) and abs(o / P[i] - 1) <= .12:
+        for i in np.flatnonzero(np.isfinite(H)):
+            t = symbol(A[g]['t'][i]); nq = Q.get(t, {}).get('exchange') in NQ; q = (N if nq else Q).get(t) or {}; o = q.get('regularMarketOpen')
+            if not o or np.isfinite(O[i]) and not (nq and (o < L[i] * .999 or o > H[i] * 1.001)):      # записанное меняем только там, где верное было отвергнуто
+                continue
+            if day_of(q.get('regularMarketTime') or 0) == day and L[i] * (1 - co.EDGE) <= o <= H[i] * (1 + co.EDGE) and (np.isfinite(O[i]) or abs(o / P[i] - 1) <= .12):
                 O[i], H[i], L[i] = o, max(H[i], o), min(L[i], o); n += 1
     if n:
         amend(day, lambda X: X.update({f'{g}_{k}': Z[f'{g}_{k}'] for g in GR for k in 'OHL'}))
@@ -281,11 +311,11 @@ def gone(R, A, pc, X, day):
 
 
 def verify(R, day):
-    """утренняя сверка: закрытие дня day в хранилище против того, что котировка называет сейчас; расхождение больше 0,2 % у 1 % бумаг — тревога"""
-    S = Store(STORE, str(day), str(day), fields={g: ('C',) for g in GR}, trim=False); Q = {q['symbol']: q for q in R}; n = b = 0; w = []
+    """утренняя сверка: закрытие дня day в хранилище против того, что котировка называет сейчас; расхождение больше 0,2 % у 1 % бумаг с оборотом — тревога"""
+    liq = liquid(day); S = Store(STORE, str(day), str(day), fields={g: ('C',) for g in GR}, trim=False); Q = {q['symbol']: q for q in R}; n = b = 0; w = []
     for i, t in enumerate(S.g['stk'].t):
         c = S.g['stk'].C[-1, i]; q = Q.get(symbol(t)); p = q.get('regularMarketPrice') if q else None
-        if np.isfinite(c) and p and q.get('regularMarketTime') and day_of(q['regularMarketTime']) == day:
+        if np.isfinite(c) and t in liq and p and q.get('regularMarketTime') and day_of(q['regularMarketTime']) == day:
             n += 1
             if abs(p / c - 1) > .002:
                 b += 1; w.append((t, round(float(c), 4), p))

@@ -266,19 +266,17 @@ def insiders(day):
 # ---------- выплаты и отчёты: из ежедневных снимков
 def divs(R, day):
     """крупные выплаты с экс-датой day: доля вчерашней цены. Объявленные вперёд — в divs_next.json, это список дневника.
-    В событиях Yahoo есть не все выплаты, а вчерашнее закрытие он уменьшает на каждую: разница с нашим закрытием от 2 до 15 % без события — тоже выплата, если оборот вчера был от ingest.LIQUID: у мелких бумаг расходится само закрытие"""
-    import collect as co, ingest
-    A = {symbol(t): t for t in load(STORE / 'assets.json')['stk']['t']}; new, quiet = [], []; pc, last = ingest.prev_close(dt.date.fromisoformat(str(day))); own = (STORE / f'live/{last}.npz').exists() and str(cal.nxt(last)) == str(day); liq = ingest.liquid(last) if own else set(); C = dict(zip(A.values(), pc['stk'])) if own else {}
+    Объявляет Yahoo не все выплаты и не всегда верно: у бумаг, чьё вчерашнее закрытие разошлось с нашим, выплату называет ряд (ingest.settle, quiet.json)"""
+    import collect as co
+    A = {symbol(t): t for t in load(STORE / 'assets.json')['stk']['t']}; new = []; quiet = load(STATE / 'quiet.json', {}).get(str(day), {})
     for q in R:
         if q.get('quoteType') != 'EQUITY' or q['symbol'] not in A or not q.get('regularMarketPreviousClose'):
             continue
-        p = q['regularMarketPreviousClose']; d, sp = co.actions(q, dt.date.fromisoformat(str(day))); f = d / (p + d); c = C.get(A[q['symbol']], np.nan)
-        if not d and sp == 1 and p > 1 and A[q['symbol']] in liq and np.isfinite(c) and .02 < 1 - p / c < .15 and q.get('regularMarketTime') and str(day_of(q['regularMarketTime'])) == str(day):
-            f = 1 - p / float(c); quiet.append(A[q['symbol']])
+        p = q['regularMarketPreviousClose']; d, sp = co.actions(q, dt.date.fromisoformat(str(day))); f = quiet.get(A[q['symbol']], d / (p + d))
         if f > .02:
             new.append(dict(ticker=A[q['symbol']], date=str(day), frac=round(f, 5)))
     k = append('divs.csv', sorted(new, key=lambda r: r['ticker']), ('ticker', 'date')); seen('divs', day)
-    dump(STATE / 'divs_next.json', [[A[t], d, round(f, 5)] for t, d, f in co.upcoming([q for q in R if q.get('quoteType') == 'EQUITY']) if t in A and f > .02 and d > str(day)]); log(f'выплаты: +{k}, из них без события у Yahoo: {len(quiet)} {quiet[:5]}')
+    dump(STATE / 'divs_next.json', [[A[t], d, round(f, 5)] for t, d, f in co.upcoming([q for q in R if q.get('quoteType') == 'EQUITY']) if t in A and f > .02 and d > str(day)]); log(f'выплаты: +{k}, из них без объявления у Yahoo: {sum(f > .02 for f in quiet.values())} {sorted(quiet)[:5]}')
 
 
 def reaction(ts):
