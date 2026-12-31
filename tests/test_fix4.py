@@ -101,6 +101,22 @@ class Fix4(unittest.TestCase):
             ingest.etalon(Y(False), LAST)
 
 
+    def test_quarter_never_finished(self):
+        """последний день квартала SEC закрыта, список кончается днём раньше: пять дней ждём, потом берём следующий квартал"""
+        import test_forms as tm
+        old = inputs.sec, os.environ.get('SEC_UA'), (STORE / 'ext/forms.csv').read_bytes(), load(STATE / 'inputs.json', {}); self.addCleanup(lambda: (setattr(inputs, 'sec', old[0]), os.environ.pop('SEC_UA', None), (STORE / 'ext/forms.csv').write_bytes(old[2]), dump(STATE / 'inputs.json', old[3]))); os.environ['SEC_UA'] = 'x'; (STORE / 'ext/forms.csv').write_text('ticker,date,form\nS001,2026-12-30,S-1/A\n')
+        A = load(STORE / 'assets.json'); keep = (STORE / 'assets.json').read_bytes(); self.addCleanup((STORE / 'assets.json').write_bytes, keep); A['stk']['cik'] = [1000 + i for i in range(len(A['stk']['t']))]; dump(STORE / 'assets.json', A); c = lambda t: 1000 + A['stk']['t'].index(t); box = {'2026QTR4': tm.quarter([('S-1/A', c('S001'), '2026-12-30')], 'December 30, 2026'), '2027QTR1': tm.quarter([('F-1/A', c('S002'), '2027-01-04')], 'January 6, 2027')}
+        inputs.sec = lambda p: box.get(p.split('/')[3] + p.split('/')[4] if 'full-index' in p else tm.daily(day='20270106') if '20270106' in p else ''); dump(STATE / 'inputs.json', {**old[3], 'forms': '2026-12-28'}); inputs.forms(dt.date(2027, 1, 5)); self.assertEqual(seen('forms'), '2026-12-30'); inputs.forms(dt.date(2027, 1, 6)); self.assertEqual(seen('forms'), '2027-01-06'); self.assertEqual([r['ticker'] for r in inputs.rows('forms.csv', '2027')], ['S002'])
+
+    def test_tell_is_quiet_when_github_is_silent(self):
+        """GitHub молчит — без тревоги; дневник не сошёлся — громко"""
+        import run
+        old = journal.publish; self.addCleanup(lambda: setattr(journal, 'publish', old))
+        def bad(e):
+            def f(): raise e
+            return f
+        journal.publish = bad(OSError('x')); run.soft('дневник', run.tell); self.assertEqual((WARN, run.RED), ([], [])); journal.publish = bad(Broken('x')); run.soft('дневник', run.tell); self.assertEqual(len(run.RED), 1); run.RED.clear()
+
     def test_open_beyond_the_range(self):
         """размах Yahoo не включает аукцион открытия NYSE: открытие за краем до 3 % остаётся, размах расширяется; дальше — ошибка источника"""
         self.assertEqual(co.span(10.2, 10., 9., 9.5), (10.2, 10.2, 9.)); self.assertEqual(co.span(8.8, 10., 9., 9.5), (8.8, 10., 8.8)); self.assertEqual(co.span(9.5, 10., 9., 9.5), (9.5, 10., 9.)); self.assertEqual(co.span(10.4, 10., 9., 9.5), (None, 10., 9.)); self.assertEqual(co.span(None, 10., 9., 9.5), (None, 10., 9.)); self.assertEqual(co.span(9.5, None, None, 9.4), (None, 9.4, 9.4))

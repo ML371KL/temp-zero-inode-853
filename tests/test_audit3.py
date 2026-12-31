@@ -234,7 +234,7 @@ class Closing(tl.Case):
     def test_record_and_calculation_use_one_snapshot(self):
         """взят лучший снимок, и на диске остаётся он: вечером расчёт отбирает бумаги по тем же ценам, что в записи"""
         worse = [q for i, q in enumerate(self.R) if q['quoteType'] != 'EQUITY' or q['symbol'][0] != 'S' or not i % 3]; self.assertEqual(self.go(self.half, worse, worse, None, None), 8); p = feed.latest('last', LAST); self.assertEqual(p.name, f'{LAST}-1540-last.jsonl.gz'); import hashlib; o = [json.loads(f.read_text()) for f in (DIARY / str(LAST)).glob('*.json')]; self.assertEqual({x['inputs']['снимок'] for x in o}, {hashlib.sha256(p.read_bytes()).hexdigest()})
-        shutil.rmtree(DIARY); shutil.rmtree(SNAP); self.assertEqual(self.go(self.half, self.R), 0); self.assertEqual(feed.latest('last', LAST).name, f'{LAST}-1541-last.jsonl.gz'); self.assertEqual(len(list(SNAP.glob('*-last*'))), 1)
+        shutil.rmtree(DIARY); shutil.rmtree(SNAP); shutil.rmtree(self.box); self.box.mkdir(); self.assertEqual(self.go(self.half, self.R), 0); self.assertEqual(feed.latest('last', LAST).name, f'{LAST}-1541-last.jsonl.gz'); self.assertEqual(len(list(SNAP.glob('*-last*'))), 1)
 
 
 class Letters(tl.Case):

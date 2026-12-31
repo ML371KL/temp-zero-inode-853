@@ -73,7 +73,7 @@ def day_file(R, day, client=None):
             except Exception as e:                 # день уже на диске: останется цена Yahoo, как было
                 log(f'вчерашние закрытия {day}: {e!r}'[:200])
     if len(far) > .01 * max(len(liq), 1000) and (STORE / f'live/{last}.npz').exists():        # первый день после истории: у истории другой источник закрытий и цены до осенних сплитов, расхождения ожидаемы
-        warn(f'вчерашнее закрытие разошлось у {len(far)} бумаг из {len(liq)}')
+        warn(daily(f'вчерашнее закрытие разошлось у {len(far)} бумаг из {len(liq)}'))
     return True
 
 

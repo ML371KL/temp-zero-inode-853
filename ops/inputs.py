@@ -380,8 +380,8 @@ def forms(day):
             log(f'квартальный список SEC {q}: поправок {len(f)}, полон по {e}; из {len(old)} прежних строк нашлось {len(old & got)}')
             if len(old - got) > max(2, .1 * len(old)) or old and not old & got:
                 raise ValueError(f'квартальный список SEC {q} не сходится с историей: из {len(old)} строк нашлось {len(old & got)}')
-            if e < z:
-                break                         # квартал ещё не доведён до конца
+            if e < z and (dt.date.fromisoformat(day) - dt.date.fromisoformat(z)).days <= SEC_DAYS:
+                break                         # квартал ещё не доведён до конца. Прошло больше пяти дней — уже не доведут: в последний его день SEC была закрыта или список не вышел (так будет 31.12.2027), берём следующий
     if not end or end <= last:
         n = len(cal.days(a, dt.date.fromisoformat(day))) - 1; log(f'формы SEC: списка после {last} ещё нет')
         if n > 3:

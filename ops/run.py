@@ -32,6 +32,16 @@ def soft(name, f, *a):
         warn(f'{name}: {e if isinstance(e, Alarm) else repr(e)}'[:200]); return None
 
 
+def tell():
+    """отпечатки только что сделанных записей — сразу в открытый репозиторий. GitHub не ответил — не беда: время доказывают службы отметок, а дневник целиком опубликует вечер"""
+    try:
+        journal.publish()
+    except Broken:
+        raise
+    except Exception as e:
+        log(f'!! дневник не опубликован, повторит следующий прогон: {e!r}'[:200])
+
+
 def idle(text):
     """прогон, которому сегодня нечего делать. Отметка нужна мосту тревог: холостой прогон не доказывает, что вчерашняя беда прошла"""
     log(text); write(STATE / 'idle', os.environ.get('INVOCATION_ID', ''))
@@ -78,6 +88,7 @@ def morning():
     journal.record('morning', d, L, {k: d for k in L}, p, f'цены до открытия, снимок 09:{m}' + few(q))
     if late_ins:
         journal.because(d, 'ins', 'лента панели 840 не пришла до срока'); warn('вторая книга инсайдеров: лента 840 не пришла до срока')
+    soft('дневник', tell)
 
 
 def closing():
@@ -110,6 +121,7 @@ def closing():
         raise err
     q, R, p = best
     L, ex = lists.closing(d, R); log(f'списки на закрытие, котировок {q:.1%}'); journal.record('closing', d, L, ex, p, f'цены {now():%H:%M}, за {round(left())} мин до закрытия' + few(q))
+    soft('дневник', tell)
 
 
 def unconfirmed(d, why):
