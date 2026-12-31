@@ -96,13 +96,13 @@ def late_file(R, day):
 
 
 def settle(R, A, pc, day, y, limit=60):
-    """вчерашнее закрытие, которое Yahoo называет не так, как мы. Наше верно, а у Yahoo — либо выплата, о которой он не объявил, либо ошибка. Решает ряд бумаги: есть в нём выплата этого дня, которая объясняет цену, — остаётся цена Yahoo; нет — своё закрытие с учётом объявленного.
+    """вчерашнее закрытие, которое Yahoo называет не так, как мы. Наше верно, а у Yahoo — либо выплата, о которой он не объявил, либо ошибка. Решает ряд бумаги за год: есть в нём выплата этого дня, которая объясняет цену, — остаётся цена Yahoo. Нет, но цена снижена, а бумага за год платила, — тоже выплата: в ряд она попадает лишь через несколько часов (BBD 30.12.2026: в 21:29 ещё нет, в 21:44 есть). Иначе — своё закрытие с учётом объявленного.
     Только акции с оборотом: у фондов и префов в рядах есть не все выплаты, а ложных цен у них не видно. Ряд не ответил — всё остаётся как было. Найденные выплаты — в quiet.json, оттуда их берёт inputs.divs"""
     Q = {q['symbol']: q for q in R}; T = A['stk']['t']; C = dict(zip(T, pc['stk'])); far = sorted(set(differ(R, A, pc, day, liquid(prev_close(day)[1])))); P, paid, mute = {}, {}, []
     for t in far[:limit]:
         q = Q[symbol(t)]; dv, sp = co.actions(q, day); p, own = q['regularMarketPreviousClose'], float(C[t]) / sp
         try:
-            _, _, dd, _ = y.chart(ask(t), rng='5d')
+            _, _, dd, _ = y.chart(ask(t), rng='1y')
         except Shut as e:
             log(e); mute += far[far.index(t):]; break
         except (YahooError, KeyError, IndexError, TypeError):
@@ -110,6 +110,8 @@ def settle(R, A, pc, day, y, limit=60):
         d = dd.get(day)
         if d and abs(p / (own - d) - 1) <= .002:
             paid[t] = round(d / own, 5)
+        elif not d and dd and .85 < p / own < .998:      # и когда выплата объявлена, но другой суммой: у CM 29.12.2026 — в канадских долларах
+            paid[t] = round(1 - p / own, 5)
         else:
             P[T.index(t)] = own - dv
     if P:
