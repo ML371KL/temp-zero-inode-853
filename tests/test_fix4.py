@@ -90,6 +90,15 @@ class Fix4(unittest.TestCase):
         (STORE / 'ext/ins.csv').write_bytes(keep); dump(STATE / 'inputs.json', z); more = ['2026-12-23', '2026-12-28', '2026-12-30', '2026-12-31', '2027-01-04', '2027-01-05']; self.feed(*more); self.assertTrue(inputs.insiders(dt.date(2027, 1, 5))); self.assertEqual((seen('ins'), WARN), ('2026-12-28', []))
         self.feed(*more, '2027-01-06'); [self.assertTrue(inputs.insiders(dt.date(2027, 1, 6))) for _ in (0, 1)]; self.assertEqual(seen('ins'), '2027-01-06'); self.assertEqual(len(WARN), 1); self.assertIn('2026-12-29', WARN[0])
 
+    def test_only_days_after_the_hole_wait(self):
+        """покупки полны по 23.12: наблюдения «Инсайдеров» по следующий торговый день пишутся, позже — ждут; прочим правилам дыра в покупках не мешает"""
+        import run
+        D = np.array(['2026-12-22', '2026-12-23', '2026-12-24', '2026-12-28', '2026-12-29'], 'datetime64[D]'); z = dict(t=np.arange(5), y=np.zeros(5), n=np.ones(5)); got = {}
+        def f(out, k, D, w, al): w['open'] = None; got[k] = w['t'].tolist()
+        for k in ('ins', 'adr'):
+            run.wait_for([], [], f, (), dt.date(2026, 12, 23))(None, k, D, dict(z), None)
+        self.assertEqual(got, {'ins': [0, 1, 2], 'adr': [0, 1, 2, 3, 4]}); run.wait_for([], [], f)(None, 'ins', D, dict(z), None); self.assertEqual(got['ins'], [0, 1, 2, 3, 4])
+
     def test_etalon_skips_later_split(self):
         """сплит после дня: ряд пересчитан, файл дня — нет. Это не расхождение; без сплита то же число — расхождение"""
         self.addCleanup(lambda: (STATE / 'etalon.json').unlink(missing_ok=True)); O, C = self.X['stk_O'].astype(float), self.X['stk_C'].astype(float); at = int(dt.datetime.combine(LAST, dt.time(9, 30), NY).timestamp()); ix = {t: i for i, t in enumerate(self.t)}

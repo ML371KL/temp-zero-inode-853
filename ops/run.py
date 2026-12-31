@@ -158,7 +158,7 @@ ENDS = ('bonds', 'rebal', 'exdiv')              # выходят в послед
 PAST = dict(adr=2, hot_n=1, hot_s=1)             # столько следующих дней отбирают и по ходу от прошлых открытий
 
 
-def wait_for(H, V, f, W=()):
+def wait_for(H, V, f, W=(), I=None):
     """неполный день портит не только себя: правила отбирают бумаги по ценам за 5–250 прошлых дней, и всё, что позже него, вышло бы другим. А дневник не правится задним числом.
     Поэтому позже такого дня не пишем ничего, пока его не соберут, — тогда всё допишется само. Не собрали за WAIT торговых дней — считаем с пропуском, без наблюдений, которым день нужен прямо: отбор по нему или ход долгой сделки.
     H — дни без цен; V — без стоимости активов: ею «дешёвые фонды» выбирают через день; W — с неподтверждёнными открытиями: на отбор следующих дней они почти не влияют, ждёт только нужное прямо. f — build.add_obs"""
@@ -170,6 +170,8 @@ def wait_for(H, V, f, W=()):
             ok[at(h) + 2: None if awaited(h) else at(h) + 3] = False
         for h in W if journal.MODE[k] in journal.OPENS else ():
             ok[at(h): at(h) + n] = False
+        if k == 'ins' and I:                          # покупки известны по день I: наблюдение следующего дня — последнее, что можно писать
+            ok[at(cal.nxt(I)) + 1:] = False
         m = ok[np.asarray(z['t'], int)]; w = {**z, **{q: z[q][m] for q in 'tyn'}}; r = f(out, k, D, w, al); z['open'] = w['open']; return r       # open — предварительные наблюдения последнего дня: их показывает страница
     return add
 
@@ -178,9 +180,9 @@ def main_with_holes(out, **k):
     """ежедневный расчёт движка; есть дни без цен или с неподтверждёнными открытиями — наблюдения, которым они нужны, не пишутся"""
     import build
     from store import Store
-    H, V = holes(build.TAIL), ingest.nav_holes(build.TAIL); a = str(Store(STORE, groups=()).days[-1]); W = [d for d in unsure(build.TAIL) if str(d) != a]; old = build.add_obs       # последний день — забота calc: его показываем
-    if H or V or W:
-        log('дни без цен:', [str(h) for h in H], 'без стоимости активов:', [str(h) for h in V], 'с неподтверждёнными открытиями:', [str(h) for h in W]); build.add_obs = wait_for(H, V, old, W)
+    H, V = holes(build.TAIL), ingest.nav_holes(build.TAIL); a = str(Store(STORE, groups=()).days[-1]); W = [d for d in unsure(build.TAIL) if str(d) != a]; old = build.add_obs; I = seen('ins'); I = dt.date.fromisoformat(I) if I and cal.nxt(dt.date.fromisoformat(I)) < dt.date.fromisoformat(a) else None       # последний день — забота calc: его показываем
+    if H or V or W or I:
+        log('дни без цен:', [str(h) for h in H], 'без стоимости активов:', [str(h) for h in V], 'с неподтверждёнными открытиями:', [str(h) for h in W], *(('покупки инсайдеров полны до', str(I)) if I else ())); build.add_obs = wait_for(H, V, old, W, I)
     try:
         return build.main(STORE, out, daily=True, **k)
     finally:
@@ -193,7 +195,7 @@ def calc():
     import build, rules as ru
     from store import Store
     D = Store(STORE, groups=()).days; a = str(D[-1]); b = str(D[-2]); s = lambda i: seen(i) or ''
-    hold = [k for k, bad in (('weekend', s('cboe') < a), ('gaps', s('cboe') < b), ('news', s('cboe') < b), ('ibit', s('eve') < b), ('vix', s('vx') < b or s('cboe') < b), ('ins', s('ins') < b), ('traps', s('hour') < a)) if bad]
+    hold = [k for k, bad in (('weekend', s('cboe') < a), ('gaps', s('cboe') < b), ('news', s('cboe') < b), ('ibit', s('eve') < b), ('vix', s('vx') < b or s('cboe') < b), ('traps', s('hour') < a)) if bad]
     if hold:
         log('ждут своего входа:', hold)
     rep = {}; old = build.OPEN
