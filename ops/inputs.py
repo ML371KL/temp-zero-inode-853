@@ -242,25 +242,29 @@ def sec_shut(day):
     return d in (v, o + dt.timedelta((0 - o.weekday()) % 7 + 7)) or str(d) in load(CODE / 'ops/sec_closed.json', [])
 
 
+SEC_WAIT = 5                                     # столько торговых дней ждём список подач, которого SEC вовремя не выложила
+
+
 def insiders(day):
-    """подачи торгового дня day: в таблицу — один раз, когда лента 840 уже собрана после этого дня. Возвращает, есть ли день.
-    В закрытый день SEC подач нет: от ленты ждём последний рабочий день SEC перед ним, а сам день — пустой"""
+    """подачи торгового дня day из ленты 840, когда она собрана после этого дня. Возвращает, есть ли день: от него зависит запись дневника (отметка ins_day).
+    Закрытый день SEC — пустой. Рабочий день SEC без единой подачи — опоздавший список (29.12.2026): следующие дни берём, а отметка ins стоит перед ним, и наблюдения ждут; пришёл — строки допишутся. Не пришёл за SEC_WAIT торговых дней — одна тревога, и дальше без него"""
     from store import Store
-    have = rows('ins.csv', '2024'); last = have[-1]['date']
-    if last >= str(day):
+    day = dt.date.fromisoformat(str(day)); have = rows('ins.csv', '2024'); full = seen('ins') or have[-1]['date']
+    if full >= str(day):
         return True
-    q = json.loads(get(SITE840 + 'feed.json', 90)); m = json.loads(get(SITE840 + 'morning.json'))
-    want = dt.date.fromisoformat(str(day))
-    while sec_shut(want):
-        want = cal.shift(want, -1)
-    if max((x['fdate'] for x in q), default='') < str(want) or m['coverage'].get('status') != 'complete' or m['pricesAsOf'] < str(day) and m['listFor'] < str(day):
+    q = json.loads(get(SITE840 + 'feed.json', 90)); m = json.loads(get(SITE840 + 'morning.json')); got = {x['fdate'] for x in q}
+    if m['coverage'].get('status') != 'complete' or m['pricesAsOf'] < str(day) and m['listFor'] < str(day):
         log(f'лента 840 ещё не дошла до {day}'); return False
-    D = np.array(cal.days(dt.date(2024, 1, 2), dt.date.fromisoformat(str(day))), 'datetime64[D]'); al = {symbol(v): k for k, v in load(STATE / 'alias.json', {}).items()}
+    late = [d for d in cal.days(dt.date.fromisoformat(full) + cal.D1, day) if not sec_shut(d) and str(d) not in got]; lost = [d for d in late if len(cal.days(d, day)) > SEC_WAIT and str(d) < max(got, default='')]; late = [d for d in late if d not in lost]; ready = sec_shut(day) or str(day) in got; upto = cal.shift(late[0], -1) if late else day
+    if lost and not done(day, f'нет подач SEC {lost[-1]}'):
+        warn(f'вторая книга инсайдеров: подач за {", ".join(map(str, lost))} в ленте 840 нет больше {SEC_WAIT} торговых дней, считаю без них'); done(day, f'нет подач SEC {lost[-1]}', True)
+    D = np.array(cal.days(dt.date(2024, 1, 2), day), 'datetime64[D]'); al = {symbol(v): k for k, v in load(STATE / 'alias.json', {}).items()}
     for x in q:
         x['t'] = al.get(symbol(x['t']), x['t'])
     taken = {z['date']: [al.get(symbol(r['t']), r['t']).replace('-', '.') for r in z['rows'] if r['main']][:3] for z in m['days']}      # бот берёт первые три строки основного списка; точных тикеров его сделок в открытых данных нет
-    prev = {r['ticker']: r['date'] for r in have if r['date'] >= '2024-01-02'}; A = load(STORE / 'assets.json')['stk']; bad = {r['ticker'] for r in have if r['bad'] == '1'}; new = [r for r in ins_rows([x for x in q if last < x['fdate'] <= str(day)], taken, prev, D, A, bad) if last < r['date'] <= str(day)]
-    k = append('ins.csv', new, ('ticker', 'date')); seen('ins', day); log(f'покупки инсайдеров: +{k}, до {day}'); return True
+    prev = {r['ticker']: r['date'] for r in have if '2024-01-02' <= r['date'] <= full}; A = load(STORE / 'assets.json')['stk']; bad = {r['ticker'] for r in have if r['bad'] == '1'}; new = [r for r in ins_rows([x for x in q if full < x['fdate'] <= str(day)], taken, prev, D, A, bad) if full < r['date'] <= str(day)]
+    k = append('ins.csv', new, ('ticker', 'date')); upto > dt.date.fromisoformat(full) and seen('ins', upto); ready and seen('ins_day', day)
+    log(f'покупки инсайдеров: +{k}, до {day}' + (f'; подач SEC за {", ".join(map(str, late))} ещё нет' if late else '')); return ready
 
 
 # ---------- выплаты и отчёты: из ежедневных снимков

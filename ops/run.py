@@ -72,7 +72,7 @@ def morning():
             err = e; log(f'!! снимок 09:{m}: {e!r}'[:300])
     if not best:
         raise err
-    q, L, p, m = best; late_ins = (seen('ins') or '') < str(cal.shift(d, -1))
+    q, L, p, m = best; late_ins = max(seen('ins') or '', seen('ins_day') or '') < str(cal.shift(d, -1))
     if late_ins:                                  # покупки вчерашнего дня ещё не пришли: список был бы пустым не по делу
         L.pop('ins', None)
     journal.record('morning', d, L, {k: d for k in L}, p, f'цены до открытия, снимок 09:{m}' + few(q))

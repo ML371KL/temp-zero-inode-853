@@ -67,16 +67,28 @@ class Fix4(unittest.TestCase):
         for d in ('2026-10-05', '2026-11-10', '2026-12-23', '2026-12-28', '2027-10-04', '2028-11-13'):
             self.assertFalse(inputs.sec_shut(d), d)
 
-    def feed(self, last, **m):
-        F = [dict(t=self.big[0], fdate=last, tdate=last, drop=None, sh=10, px=10., val=100., role='C', who='X', own=100, b5=0)]; M = dict(coverage=dict(status='complete'), pricesAsOf='2026-12-24', listFor=last, days=[]) | m
+    def feed(self, *days, **m):
+        F = [dict(t=self.big[0], fdate=d, tdate=d, drop=None, sh=10, px=10., val=100., role='C', who='X', own=100, b5=0) for d in days]; M = dict(coverage=dict(status='complete'), pricesAsOf='2027-01-08', listFor=days[-1], days=[]) | m
         inputs.get = lambda u, t=0: json.dumps(F if u.endswith('feed.json') else M).encode()
 
+    def book(self):
+        """вход полон по 22.12; что лежит в таблице после него"""
+        keep, old, s, k = (STORE / 'ext/ins.csv').read_bytes(), inputs.get, load(STATE / 'inputs.json', {}), load(STATE / 'steps.json', {}); self.addCleanup(lambda: ((STORE / 'ext/ins.csv').write_bytes(keep), setattr(inputs, 'get', old), dump(STATE / 'inputs.json', s), dump(STATE / 'steps.json', k))); z = {**s, 'ins': '2026-12-22'}; z.pop('ins_day', None); dump(STATE / 'inputs.json', z)
+        return lambda: [(r['date'], r['since']) for r in inputs.rows('ins.csv', '2026-12-23')]
+
     def test_insiders_on_sec_holiday(self):
-        """24.12.2026: лента кончается 23-м и собрана — день пуст, но есть; кончается 22-м — опоздала; обычный день без подач — опоздала"""
-        keep, old, s = (STORE / 'ext/ins.csv').read_bytes(), inputs.get, load(STATE / 'inputs.json', {}); self.addCleanup(lambda: ((STORE / 'ext/ins.csv').write_bytes(keep), setattr(inputs, 'get', old), dump(STATE / 'inputs.json', s)))
-        self.feed('2026-12-22'); self.assertFalse(inputs.insiders(dt.date(2026, 12, 24))); self.feed('2026-12-23', coverage=dict(status='partial')); self.assertFalse(inputs.insiders(dt.date(2026, 12, 24)))
-        self.feed('2026-12-23'); self.assertTrue(inputs.insiders(dt.date(2026, 12, 24))); self.assertEqual(seen('ins'), '2026-12-24'); self.assertEqual({r['date'] for r in inputs.rows('ins.csv', '2026-12-22')}, {'2026-12-23'})
-        self.feed('2026-12-28', pricesAsOf='2026-12-30'); self.assertFalse(inputs.insiders(dt.date(2026, 12, 29)))
+        """24.12.2026: лента по 23-е собрана — день пуст, но есть; лента не собрана или без цен дня — нет"""
+        got = self.book(); X = dt.date(2026, 12, 24)
+        self.feed('2026-12-23', coverage=dict(status='partial')); self.assertFalse(inputs.insiders(X)); self.feed('2026-12-23', pricesAsOf='2026-12-23'); self.assertFalse(inputs.insiders(X)); self.assertEqual(got(), [])
+        self.feed('2026-12-23'); self.assertTrue(inputs.insiders(X)); self.assertEqual((seen('ins'), seen('ins_day')), ('2026-12-24', '2026-12-24')); self.assertEqual([d for d, _ in got()], ['2026-12-23'])
+
+    def test_late_sec_list(self):
+        """список SEC за 29.12.2026 опоздал: запись на 30-е невозможна, на 31-е — есть, наблюдения ждут; список пришёл — его строки на месте, и давность прошлой покупки посчитана по порядку; не пришёл за пять торговых дней — одна тревога, дальше без него"""
+        got = self.book(); d = lambda n: dt.date(2026, 12, n); self.feed('2026-12-23', '2026-12-28'); self.assertFalse(inputs.insiders(d(29))); self.assertEqual((seen('ins'), seen('ins_day')), ('2026-12-28', None))
+        self.feed('2026-12-23', '2026-12-28', '2026-12-30'); self.assertTrue(inputs.insiders(d(30))); self.assertEqual((seen('ins'), seen('ins_day')), ('2026-12-28', '2026-12-30')); self.assertEqual([x for x, _ in got()], ['2026-12-23', '2026-12-28', '2026-12-30'])
+        keep, z = (STORE / 'ext/ins.csv').read_bytes(), load(STATE / 'inputs.json'); self.feed('2026-12-23', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31'); self.assertTrue(inputs.insiders(d(31))); self.assertEqual(seen('ins'), '2026-12-31'); r = dict(got()); self.assertEqual((sorted(r), r['2026-12-29'], r['2026-12-31']), (['2026-12-23', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31'], '1', '1')); self.assertEqual(WARN, [])
+        (STORE / 'ext/ins.csv').write_bytes(keep); dump(STATE / 'inputs.json', z); more = ['2026-12-23', '2026-12-28', '2026-12-30', '2026-12-31', '2027-01-04', '2027-01-05']; self.feed(*more); self.assertTrue(inputs.insiders(dt.date(2027, 1, 5))); self.assertEqual((seen('ins'), WARN), ('2026-12-28', []))
+        self.feed(*more, '2027-01-06'); [self.assertTrue(inputs.insiders(dt.date(2027, 1, 6))) for _ in (0, 1)]; self.assertEqual(seen('ins'), '2027-01-06'); self.assertEqual(len(WARN), 1); self.assertIn('2026-12-29', WARN[0])
 
     def test_etalon_skips_later_split(self):
         """сплит после дня: ряд пересчитан, файл дня — нет. Это не расхождение; без сплита то же число — расхождение"""
