@@ -1,0 +1,1 @@
+{"code":"dd72fb9f035b","created":"2026-12-31T20:40:21+00:00","cutoff":"2026-12-31T15:50:00-05:00","entry":"2026-12-31","exit":"2026-12-31","inputs":{"день":"2026-12-30","снимок":"f3bc5b18e056b811b7a22bb7f31e3f052ad03d8bf1b2cf1727c2eec774b8d348"},"items":[],"note":"сделок нет: bonds, exdiv, funds, rebal, turn","rule":"empty-closing","version":"1.1.0"}
